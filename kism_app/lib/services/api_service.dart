@@ -11,11 +11,15 @@ class KismApiService {
   String? token;
 
   Uri _uri(String path) {
-    final cleaned = serverHost
-        .trim()
-        .replaceFirst(RegExp(r'^https?://'), '')
-        .replaceAll(RegExp(r'/+$'), '');
-    return Uri(scheme: 'http', host: cleaned.split(':').first, port: int.tryParse(cleaned.contains(':') ? cleaned.split(':').last : '8080') ?? 8080, path: path);
+    final raw = serverHost.trim().replaceAll(RegExp(r'/+$'), '');
+    final parsed = Uri.tryParse(raw);
+    if (parsed != null && parsed.hasScheme && parsed.host.isNotEmpty) {
+      return parsed.replace(path: path);
+    }
+    if (raw.contains(':')) {
+      return Uri.http(raw, path);
+    }
+    return Uri.https(raw, path);
   }
 
   Future<void> loadSavedSession() async {
