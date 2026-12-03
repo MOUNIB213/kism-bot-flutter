@@ -24,7 +24,7 @@ Message,
 )
 from dotenv import load_dotenv
 ​try:
-from aiogram.enums import ButtonStyle  # PRIMARY (blue), SUCCESS (green), DANGER (red)
+    from aiogram.enums import ButtonStyle  # PRIMARY (blue), SUCCESS (green), DANGER (red)
 except ImportError:
 class ButtonStyle:
 PRIMARY = "primary"
