@@ -55,7 +55,7 @@ ADMIN_IDS = {
 }
 DB_PATH = os.getenv("DB_PATH", "kism_local.db")
 WEB_HOST = os.getenv("WEB_HOST", "0.0.0.0")
-WEB_PORT = int(os.getenv("PORT") or os.getenv("WEB_PORT", "8080"))
+WEB_PORT = int(os.getenv("WEB_PORT", "8080"))
 
 SUBJECTS = [
     "الرياضيات",

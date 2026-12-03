@@ -1,2 +1,28 @@
-# kism-bot-flutter
-Kism Telegram Bot (Aiogram 3.25+) &amp; Flutter Class Management App
+# Kism Bot & Flutter App — نظام تسيير القسم الذكي
+
+نظام متكامل لتسيير القسم يتكون من:
+1. **`kism.bot` و `requirements.txt`**: بوت تلغرام مبني بأحدث إصدار **Aiogram 3.25+** (دعم الأزرار الملونة `primary` / `success` / `danger`)، وقاعدة بيانات محلية **SQLite (`kism_local.db`)**، وحفظ الملفات في **قناة تخزين خاصة**، مع خادم API محلي مدمج.
+2. **`kism_app/`**: تطبيق **Flutter** عصري وديناميكي باللغة العربية (RTL) مع أنيميشن والوضع الليلي/النهاري، جاهز للعمل مباشرة بدون أي بيانات تجريبية، ويتصل بنفس قاعدة البيانات المحلية الخاصة بالبوت.
+
+## تشغيل البوت والخادم المحلي
+```bash
+pip install -r requirements.txt
+```
+أنشئ ملف `.env` بجانب `kism.bot`:
+```env
+BOT_TOKEN=YOUR_TELEGRAM_BOT_TOKEN
+ADMIN_IDS=123456789
+WEB_PORT=8080
+```
+ثم شغّل البوت:
+```bash
+python3 kism.bot
+```
+
+## تشغيل تطبيق Flutter
+```bash
+cd kism_app
+flutter pub get
+flutter run
+```
+عند فتح التطبيق، أدخل عنوان خادم البوت (مثل `http://10.0.2.2:8080` لمحاكي أندرويد أو `http://127.0.0.1:8080` لسطح المكتب/الويب أو عنوان IP المحلي لجهازك)، ثم أدخل `@username` أو `User ID` الخاص بك ليصلك طلب تأكيد الدخول في الخاص داخل البوت.

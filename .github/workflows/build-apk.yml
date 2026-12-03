@@ -17,15 +17,17 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: Prepare Android project & permissions
+      - name: Prepare Android project, App Logo & Permissions
         working-directory: kism_app
         run: |
           flutter create . --platforms=android --project-name kism_app
-          python3 -c 'import os; p="android/app/src/main/AndroidManifest.xml"; s=open(p).read(); s=s.replace("<application","<uses-permission android:name=\"android.permission.INTERNET\"/>\n    <application",1) if "android.permission.INTERNET" not in s else s; s=s.replace("<application","<application android:usesCleartextTraffic=\"true\"",1) if "usesCleartextTraffic" not in s else s; open(p,"w").write(s); k="android/build.gradle.kts"; g=open(k).read() if os.path.exists(k) else ""; patch="\nsubprojects {\n    plugins.withId(\"com.android.library\") {\n        extensions.configure<com.android.build.gradle.LibraryExtension>(\"android\") {\n            compileSdk = 36\n        }\n    }\n}\n"; (open(k,"w").write(g+patch) if (k and os.path.exists(k) and "compileSdk = 36" not in g) else None)'
-      - name: Get packages & Build Release APK
+          pip install --quiet pillow
+          python3 -c 'import os; from PIL import Image; p="android/app/src/main/AndroidManifest.xml"; s=open(p).read(); s=s.replace("<application","<uses-permission android:name=\"android.permission.INTERNET\"/>\n    <application",1) if "android.permission.INTERNET" not in s else s; s=s.replace("<application","<application android:usesCleartextTraffic=\"true\"",1) if "usesCleartextTraffic" not in s else s; open(p,"w").write(s); k="android/build.gradle.kts"; g=open(k).read() if os.path.exists(k) else ""; patch="\nsubprojects {\n    plugins.withId(\"com.android.library\") {\n        extensions.configure<com.android.build.gradle.LibraryExtension>(\"android\") {\n            compileSdk = 36\n        }\n    }\n}\n"; (open(k,"w").write(g+patch) if (k and os.path.exists(k) and "compileSdk = 36" not in g) else None); icon=Image.open("assets/icon/app_icon.png").convert("RGBA"); [icon.resize((sz,sz),Image.LANCZOS).save(f"android/app/src/main/res/mipmap-{dp}/ic_launcher.png") for dp,sz in [("mdpi",48),("hdpi",72),("xhdpi",96),("xxhdpi",144),("xxxhdpi",192)] if os.path.isdir(f"android/app/src/main/res/mipmap-{dp}")]'
+      - name: Get packages, Analyze & Build Release APK
         working-directory: kism_app
         run: |
           flutter pub get
+          flutter analyze --no-fatal-infos
           flutter build apk --release
       - name: Upload Release APK
         uses: actions/upload-artifact@v4

@@ -281,6 +281,7 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
+  // --- Student Views ---
   Widget _buildStudentOverview() {
     return ListView(
       key: const ValueKey('stu_overview'),
@@ -480,7 +481,7 @@ class _HomeShellState extends State<HomeShell> {
         actions: [
           if (username.isNotEmpty)
             TextButton(
-              onPressed: () => launchUrl(Uri(scheme: 'https', host: 't.me', path: '/$username'), mode: LaunchMode.externalApplication),
+              onPressed: () => launchUrl(Uri.parse('https://t.me/$username'), mode: LaunchMode.externalApplication),
               child: const Text('فتح في تلغرام'),
             ),
           FilledButton(
@@ -500,6 +501,7 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  // --- Teacher Views ---
   Widget _buildTeacherWorkspace() {
     final examCtrl = TextEditingController();
     final scoreCtrl = TextEditingController();
@@ -682,6 +684,7 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  // --- Admin Views ---
   Widget _buildAdminOverview() {
     return GridView.count(
       key: const ValueKey('admin_overview'),

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../config/api_config.dart';
 import '../services/api_service.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -34,7 +35,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
-    _serverCtrl.text = widget.api.serverHost;
+    _serverCtrl.text = widget.api.baseUrl;
   }
 
   @override
@@ -57,7 +58,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _rejected = false;
     });
     try {
-      await widget.api.saveServerHost(_serverCtrl.text);
+      await widget.api.saveServerUrl(_serverCtrl.text);
       final sid = await widget.api.requestTelegramLogin(_identifierCtrl.text);
       setState(() => _sessionId = sid);
       _startPolling(sid);
@@ -70,16 +71,28 @@ class _LoginScreenState extends State<LoginScreen> {
 
   void _startPolling(String sid) {
     _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(const Duration(seconds: 2), (timer) async {
+    _pollTimer = Timer.periodic(ApiConfig.pollInterval, (timer) async {
       try {
         final res = await widget.api.checkAuthStatus(sid);
-        if (res['status'] == 'approved' && res['token'] != null) {
+        final status = res['status']?.toString();
+        final tok = res['token']?.toString();
+        if (status == 'approved' && tok != null && tok.isNotEmpty) {
           timer.cancel();
-          await widget.api.saveToken(res['token'] as String);
+          await widget.api.saveToken(tok);
           if (mounted) widget.onAuthenticated();
-        } else if (res['status'] == 'rejected') {
+        } else if (status == 'rejected') {
           timer.cancel();
           if (mounted) setState(() => _rejected = true);
+        }
+      } on ApiException catch (e) {
+        if (e.statusCode == 404) {
+          timer.cancel();
+          if (mounted) {
+            setState(() {
+              _sessionId = null;
+              _error = e.message;
+            });
+          }
         }
       } catch (_) {}
     });
@@ -96,8 +109,12 @@ class _LoginScreenState extends State<LoginScreen> {
     });
     try {
       final res = await widget.api.verifyCode(_sessionId!, _codeCtrl.text);
+      final tok = res['token']?.toString() ?? '';
+      if (tok.isEmpty) {
+        throw ApiException('فشل استلام رمز الجلسة من الخادم.');
+      }
       _pollTimer?.cancel();
-      await widget.api.saveToken(res['token'] as String);
+      await widget.api.saveToken(tok);
       if (mounted) widget.onAuthenticated();
     } catch (e) {
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
@@ -147,10 +164,10 @@ class _LoginScreenState extends State<LoginScreen> {
       decoration: BoxDecoration(
         color: theme.cardColor,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.white.withOpacity(0.08)),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF2563EB).withOpacity(0.12),
+            color: const Color(0xFF2563EB).withValues(alpha: 0.12),
             blurRadius: 32,
             offset: const Offset(0, 12),
           ),
@@ -192,7 +209,7 @@ class _LoginScreenState extends State<LoginScreen> {
             child: TextButton.icon(
               onPressed: () => setState(() => _showServerField = !_showServerField),
               icon: const Icon(Icons.dns_rounded, size: 16),
-              label: const Text('إعداد عنوان خادم البوت المحلي'),
+              label: const Text('إعداد عنوان خادم البوت'),
             ),
           ),
           if (_showServerField) ...[
@@ -200,7 +217,7 @@ class _LoginScreenState extends State<LoginScreen> {
               controller: _serverCtrl,
               textDirection: TextDirection.ltr,
               decoration: InputDecoration(
-                labelText: 'عنوان الخادم (مثال: 10.0.2.2:8080)',
+                labelText: 'عنوان الخادم (${ApiConfig.baseUrl})',
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
               ),
             ),
@@ -212,7 +229,7 @@ class _LoginScreenState extends State<LoginScreen> {
               padding: const EdgeInsets.all(12),
               margin: const EdgeInsets.only(bottom: 12),
               decoration: BoxDecoration(
-                color: const Color(0xFFEF4444).withOpacity(0.14),
+                color: const Color(0xFFEF4444).withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(14),
               ),
               child: Text(_error!, style: const TextStyle(color: Color(0xFFEF4444), fontSize: 13)),
@@ -246,7 +263,7 @@ class _LoginScreenState extends State<LoginScreen> {
         decoration: BoxDecoration(
           color: theme.cardColor,
           borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: const Color(0xFFEF4444).withOpacity(0.4)),
+          border: Border.all(color: const Color(0xFFEF4444).withValues(alpha: 0.4)),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -275,7 +292,7 @@ class _LoginScreenState extends State<LoginScreen> {
       decoration: BoxDecoration(
         color: theme.cardColor,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: const Color(0xFF2563EB).withOpacity(0.35)),
+        border: Border.all(color: const Color(0xFF2563EB).withValues(alpha: 0.35)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
