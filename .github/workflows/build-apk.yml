@@ -21,7 +21,8 @@ jobs:
         working-directory: kism_app
         run: |
           flutter create . --platforms=android --project-name kism_app
-          python3 -c '
+          python3 - << 'PY'
+          import os
           p = "android/app/src/main/AndroidManifest.xml"
           s = open(p).read()
           if "android.permission.INTERNET" not in s:
@@ -29,7 +30,22 @@ jobs:
           if "usesCleartextTraffic" not in s:
               s = s.replace("<application", "<application android:usesCleartextTraffic=\"true\"", 1)
           open(p, "w").write(s)
-          '
+
+          kts = "android/build.gradle.kts"
+          if os.path.exists(kts):
+              g = open(kts).read()
+              patch = '''
+subprojects {
+    plugins.withId("com.android.library") {
+        extensions.configure<com.android.build.gradle.LibraryExtension>("android") {
+            compileSdk = 36
+        }
+    }
+}
+'''
+              if "compileSdk = 36" not in g:
+                  open(kts, "w").write(g + patch)
+          PY
       - name: Get packages & Build Release APK
         working-directory: kism_app
         run: |
