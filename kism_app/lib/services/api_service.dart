@@ -107,7 +107,8 @@ class KismApiService {
     required double score,
     PlatformFile? correctionFile,
   }) async {
-    if (correctionFile != null && correctionFile.bytes != null) {
+    if (correctionFile != null) {
+      final fileBytes = await correctionFile.readAsBytes();
       final req = http.MultipartRequest('POST', _uri('/api/grades'))
         ..headers['Authorization'] = 'Bearer $token'
         ..fields['student_id'] = '$studentId'
@@ -115,7 +116,7 @@ class KismApiService {
         ..fields['score'] = '$score'
         ..files.add(http.MultipartFile.fromBytes(
           'correction_file',
-          correctionFile.bytes!,
+          fileBytes,
           filename: correctionFile.name,
         ));
       final streamed = await req.send();
@@ -147,13 +148,13 @@ class KismApiService {
     required String category,
     required PlatformFile file,
   }) async {
-    if (file.bytes == null) throw Exception('تعذر قراءة بيانات الملف المحدد.');
+    final fileBytes = await file.readAsBytes();
     final req = http.MultipartRequest('POST', _uri('/api/files'))
       ..headers['Authorization'] = 'Bearer $token'
       ..fields['title'] = title
       ..fields['subject'] = subject
       ..fields['category'] = category
-      ..files.add(http.MultipartFile.fromBytes('file', file.bytes!, filename: file.name));
+      ..files.add(http.MultipartFile.fromBytes('file', fileBytes, filename: file.name));
     final streamed = await req.send();
     final res = await http.Response.fromStream(streamed);
     _decode(res);
