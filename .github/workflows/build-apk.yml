@@ -21,31 +21,7 @@ jobs:
         working-directory: kism_app
         run: |
           flutter create . --platforms=android --project-name kism_app
-          python3 - << 'PY'
-          import os
-          p = "android/app/src/main/AndroidManifest.xml"
-          s = open(p).read()
-          if "android.permission.INTERNET" not in s:
-              s = s.replace("<application", "<uses-permission android:name=\"android.permission.INTERNET\"/>\n    <application", 1)
-          if "usesCleartextTraffic" not in s:
-              s = s.replace("<application", "<application android:usesCleartextTraffic=\"true\"", 1)
-          open(p, "w").write(s)
-
-          kts = "android/build.gradle.kts"
-          if os.path.exists(kts):
-              g = open(kts).read()
-              patch = '''
-subprojects {
-    plugins.withId("com.android.library") {
-        extensions.configure<com.android.build.gradle.LibraryExtension>("android") {
-            compileSdk = 36
-        }
-    }
-}
-'''
-              if "compileSdk = 36" not in g:
-                  open(kts, "w").write(g + patch)
-          PY
+          python3 -c 'import os; p="android/app/src/main/AndroidManifest.xml"; s=open(p).read(); s=s.replace("<application","<uses-permission android:name=\"android.permission.INTERNET\"/>\n    <application",1) if "android.permission.INTERNET" not in s else s; s=s.replace("<application","<application android:usesCleartextTraffic=\"true\"",1) if "usesCleartextTraffic" not in s else s; open(p,"w").write(s); k="android/build.gradle.kts"; g=open(k).read() if os.path.exists(k) else ""; patch="\nsubprojects {\n    plugins.withId(\"com.android.library\") {\n        extensions.configure<com.android.build.gradle.LibraryExtension>(\"android\") {\n            compileSdk = 36\n        }\n    }\n}\n"; (open(k,"w").write(g+patch) if (k and os.path.exists(k) and "compileSdk = 36" not in g) else None)'
       - name: Get packages & Build Release APK
         working-directory: kism_app
         run: |
