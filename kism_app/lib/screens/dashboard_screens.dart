@@ -165,7 +165,7 @@ class _HomeShellState extends State<HomeShell> {
               const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: () async {
-                  final res = await FilePicker.platform.pickFiles(withData: true);
+                  final res = await FilePicker.pickFiles(withData: true);
                   if (res != null && res.files.isNotEmpty) {
                     setModalState(() => picked = res.files.first);
                   }
@@ -562,7 +562,7 @@ class _HomeShellState extends State<HomeShell> {
                     const SizedBox(height: 10),
                     OutlinedButton.icon(
                       onPressed: () async {
-                        final res = await FilePicker.platform.pickFiles(withData: true);
+                        final res = await FilePicker.pickFiles(withData: true);
                         if (res != null && res.files.isNotEmpty) setLocal(() => corrFile = res.files.first);
                       },
                       icon: const Icon(Icons.picture_as_pdf_rounded),
