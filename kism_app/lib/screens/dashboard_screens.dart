@@ -165,9 +165,9 @@ class _HomeShellState extends State<HomeShell> {
               const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: () async {
-                  final res = await FilePicker.pickFiles(withData: true);
-                  if (res != null && res.files.isNotEmpty) {
-                    setModalState(() => picked = res.files.first);
+                  final file = await FilePicker.pickFile();
+                  if (file != null) {
+                    setModalState(() => picked = file);
                   }
                 },
                 icon: const Icon(Icons.attach_file_rounded),
@@ -562,8 +562,8 @@ class _HomeShellState extends State<HomeShell> {
                     const SizedBox(height: 10),
                     OutlinedButton.icon(
                       onPressed: () async {
-                        final res = await FilePicker.pickFiles(withData: true);
-                        if (res != null && res.files.isNotEmpty) setLocal(() => corrFile = res.files.first);
+                        final file = await FilePicker.pickFile();
+                        if (file != null) setLocal(() => corrFile = file);
                       },
                       icon: const Icon(Icons.picture_as_pdf_rounded),
                       label: Text(corrFile?.name ?? 'إرفاق التصحيح النموذجي (اختياري)'),
