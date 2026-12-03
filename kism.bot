@@ -1,0 +1,1196 @@
+​import asyncio
+import json
+import logging
+import os
+import secrets
+import string
+from datetime import datetime
+from typing import Any, Optional
+​import aiosqlite
+from aiohttp import web
+from aiogram import Bot, Dispatcher, F, Router
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.filters import CommandStart
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import (
+BufferedInputFile,
+CallbackQuery,
+InlineKeyboardButton,
+InlineKeyboardMarkup,
+Message,
+)
+from dotenv import load_dotenv
+​try:
+from aiogram.enums import ButtonStyle  # PRIMARY (blue), SUCCESS (green), DANGER (red)
+except ImportError:
+class ButtonStyle:
+PRIMARY = "primary"
+SUCCESS = "success"
+DANGER = "danger"
+​load_dotenv()
+​==============================================================================
+​Configuration
+​==============================================================================
+​BOT_TOKEN = os.getenv("BOT_TOKEN", "PUT_YOUR_TELEGRAM_BOT_TOKEN_HERE")
+ADMIN_IDS = {
+int(x.strip())
+for x in os.getenv("ADMIN_IDS", "123456789").split(",")
+if x.strip().isdigit()
+}
+DB_PATH = os.getenv("DB_PATH", "kism_local.db")
+WEB_HOST = os.getenv("WEB_HOST", "0.0.0.0")
+WEB_PORT = int(os.getenv("WEB_PORT", "8080"))
+​SUBJECTS = [
+"الرياضيات",
+"الفيزياء",
+"العلوم الطبيعية",
+"اللغة العربية",
+"اللغة الإنجليزية",
+"التاريخ والجغرافيا",
+"الإعلام الآلي",
+]
+​CHANNEL_META = {
+"public_class": "القناة العامة للقسم",
+"teachers_only": "قناة الأساتذة الخاصة",
+"combined": "القناة المشتركة (أساتذة وتلاميذ)",
+"storage": "قناة التخزين الخاصة للملفات",
+}
+​logging.basicConfig(
+level=logging.INFO,
+format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+logger = logging.getLogger("kism.bot")
+​def styled_button(
+text: str,
+*,
+callback_data: Optional[str] = None,
+url: Optional[str] = None,
+style: Optional[str] = None,
+) -> InlineKeyboardButton:
+kwargs: dict[str, Any] = {"text": text}
+if callback_data is not None:
+kwargs["callback_data"] = callback_data
+if url is not None:
+kwargs["url"] = url
+if style is not None:
+kwargs["style"] = style
+try:
+return InlineKeyboardButton(kwargs)
+except TypeError:
+kwargs.pop("style", None)
+return InlineKeyboardButton(kwargs)
+​==============================================================================
+​Local SQLite Database Layer (Shared by Bot & Flutter App)
+​==============================================================================
+​async def init_db() -> None:
+async with aiosqlite.connect(DB_PATH) as db:
+await db.executescript(
+"""
+CREATE TABLE IF NOT EXISTS users (
+telegram_id INTEGER PRIMARY KEY,
+username TEXT DEFAULT '',
+real_name TEXT DEFAULT '',
+role TEXT DEFAULT 'student',
+subject TEXT DEFAULT '',
+is_banned INTEGER DEFAULT 0,
+created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+​CREATE TABLE IF NOT EXISTS channels (
+key TEXT PRIMARY KEY,
+chat_id TEXT DEFAULT '',
+invite_link TEXT DEFAULT '',
+title TEXT DEFAULT ''
+);
+​CREATE TABLE IF NOT EXISTS files (
+id INTEGER PRIMARY KEY AUTOINCREMENT,
+uploader_id INTEGER NOT NULL,
+subject TEXT NOT NULL,
+title TEXT NOT NULL,
+file_id TEXT NOT NULL,
+storage_msg_id INTEGER DEFAULT 0,
+file_name TEXT DEFAULT '',
+category TEXT DEFAULT 'shared',
+created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+​CREATE TABLE IF NOT EXISTS grades (
+id INTEGER PRIMARY KEY AUTOINCREMENT,
+student_id INTEGER NOT NULL,
+teacher_id INTEGER NOT NULL,
+subject TEXT NOT NULL,
+exam_title TEXT NOT NULL,
+score REAL NOT NULL,
+max_score REAL DEFAULT 20.0,
+correction_file_id TEXT DEFAULT '',
+correction_title TEXT DEFAULT '',
+created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+​CREATE TABLE IF NOT EXISTS announcements (
+id INTEGER PRIMARY KEY AUTOINCREMENT,
+teacher_id INTEGER NOT NULL,
+title TEXT NOT NULL,
+body TEXT NOT NULL,
+target_type TEXT DEFAULT 'all',
+target_ids TEXT DEFAULT '[]',
+created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+​CREATE TABLE IF NOT EXISTS auth_sessions (
+session_id TEXT PRIMARY KEY,
+telegram_id INTEGER NOT NULL,
+code TEXT NOT NULL,
+status TEXT DEFAULT 'pending',
+token TEXT DEFAULT '',
+created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+"""
+)
+for key, title in CHANNEL_META.items():
+await db.execute(
+"INSERT OR IGNORE INTO channels (key, title) VALUES (?, ?)",
+(key, title),
+)
+await db.commit()
+​async def get_user(telegram_id: int) -> Optional[dict[str, Any]]:
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute(
+"SELECT * FROM users WHERE telegram_id = ?", (telegram_id,)
+)
+row = await cur.fetchone()
+return dict(row) if row else None
+​async def find_user_by_identifier(identifier: str) -> Optional[dict[str, Any]]:
+cleaned = identifier.strip().lstrip("@")
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+if cleaned.isdigit():
+cur = await db.execute(
+"SELECT * FROM users WHERE telegram_id = ?", (int(cleaned),)
+)
+else:
+cur = await db.execute(
+"SELECT * FROM users WHERE LOWER(username) = LOWER(?)", (cleaned,)
+)
+row = await cur.fetchone()
+return dict(row) if row else None
+​async def upsert_user(
+telegram_id: int, username: str = "", default_role: str = "student"
+) -> dict[str, Any]:
+existing = await get_user(telegram_id)
+role = (
+"admin"
+if telegram_id in ADMIN_IDS
+else (existing["role"] if existing else default_role)
+)
+async with aiosqlite.connect(DB_PATH) as db:
+if existing:
+await db.execute(
+"UPDATE users SET username = ?, role = ? WHERE telegram_id = ?",
+(username or existing["username"], role, telegram_id),
+)
+else:
+await db.execute(
+"INSERT INTO users (telegram_id, username, role) VALUES (?, ?, ?)",
+(telegram_id, username or "", role),
+)
+await db.commit()
+return await get_user(telegram_id)  # type: ignore
+​async def get_channels() -> dict[str, dict[str, str]]:
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute("SELECT * FROM channels")
+rows = await cur.fetchall()
+return {r["key"]: dict(r) for r in rows}
+​async def get_storage_chat_id() -> Optional[int]:
+channels = await get_channels()
+raw = channels.get("storage", {}).get("chat_id", "").strip()
+if raw and raw.lstrip("-").isdigit():
+return int(raw)
+return None
+​==============================================================================
+​FSM States
+​==============================================================================
+​class OnboardingStates(StatesGroup):
+waiting_real_name = State()
+​class UploadFileStates(StatesGroup):
+choosing_subject = State()
+waiting_title = State()
+waiting_document = State()
+​class AddGradeStates(StatesGroup):
+choosing_student = State()
+waiting_exam_title = State()
+waiting_score = State()
+waiting_correction = State()
+​class AnnouncementStates(StatesGroup):
+choosing_target_mode = State()
+selecting_students = State()
+waiting_body = State()
+​class PrivateMsgStates(StatesGroup):
+waiting_message = State()
+​class AdminStates(StatesGroup):
+waiting_channel_value = State()
+waiting_teacher_subject = State()
+waiting_broadcast = State()
+​==============================================================================
+​Colored Inline Keyboards (Aiogram 3.25+ / Bot API 9.4+)
+​==============================================================================
+​def main_menu_kb(role: str) -> InlineKeyboardMarkup:
+rows: list[list[InlineKeyboardButton]] = []
+if role == "student":
+rows.append([
+styled_button("📊 النقاط والتصحيح النموذجي", callback_data="student:grades", style=ButtonStyle.SUCCESS),
+])
+rows.append([
+styled_button("📤 مشاركة ملف مع القسم", callback_data="files:upload", style=ButtonStyle.PRIMARY),
+styled_button("📂 مكتبة الملفات", callback_data="files:browse", style=ButtonStyle.PRIMARY),
+])
+rows.append([
+styled_button("💬 محادثة الأساتذة في الخاص", callback_data="student:teachers", style=ButtonStyle.PRIMARY),
+])
+rows.append([
+styled_button("📢 قنوات القسم", callback_data="common:channels"),
+])
+elif role == "teacher":
+rows.append([
+styled_button("📝 رفع نقاط وتصحيح نموذجي", callback_data="teacher:add_grade", style=ButtonStyle.SUCCESS),
+])
+rows.append([
+styled_button("📤 رفع ملف للمادة", callback_data="files:upload", style=ButtonStyle.PRIMARY),
+styled_button("📣 نشر إعلان للتلاميذ", callback_data="teacher:announce", style=ButtonStyle.PRIMARY),
+])
+rows.append([
+styled_button("📂 مكتبة الملفات", callback_data="files:browse"),
+styled_button("📢 القنوات", callback_data="common:channels"),
+])
+else:
+rows.append([
+styled_button("⚙️ لوحة تحكم الأدمن", callback_data="admin:panel", style=ButtonStyle.PRIMARY),
+styled_button("📊 إحصائيات القسم", callback_data="admin:stats", style=ButtonStyle.SUCCESS),
+])
+rows.append([
+styled_button("👥 إدارة المستخدمين والأساتذة", callback_data="admin:users", style=ButtonStyle.PRIMARY),
+styled_button("📡 إدارة القنوات الـ 4", callback_data="admin:channels", style=ButtonStyle.PRIMARY),
+])
+rows.append([
+styled_button("📣 إعلان عام من الإدارة", callback_data="admin:broadcast", style=ButtonStyle.DANGER),
+styled_button("📂 مكتبة الملفات", callback_data="files:browse"),
+])
+return InlineKeyboardMarkup(inline_keyboard=rows)
+​def back_home_kb() -> InlineKeyboardMarkup:
+return InlineKeyboardMarkup(
+inline_keyboard=[[styled_button("🏠 القائمة الرئيسية", callback_data="common:home", style=ButtonStyle.PRIMARY)]]
+)
+​==============================================================================
+​Bot Router & Handlers
+​==============================================================================
+​router = Router()
+​@router.message(CommandStart())
+async def cmd_start(message: Message, state: FSMContext) -> None:
+await state.clear()
+u = await upsert_user(message.from_user.id, message.from_user.username or "")
+if u["is_banned"]:
+await message.answer("⛔ حسابك محظور من طرف إدارة القسم.")
+return
+​if not u["real_name"]:
+await state.set_state(OnboardingStates.waiting_real_name)
+await message.answer(
+"👋 مرحباً بك في <b>بوت تسيير القسم (Kism Bot)</b>!\n\n"
+"لإتمام التسجيل، يرجى إدخال <b>اسمك ولقبك الحقيقي</b>:"
+)
+return
+​role_label = {
+"student": "تلميذ 🎓",
+"teacher": f"أستاذ ({u['subject'] or 'غير محددة'}) 👨‍🏫",
+"admin": "أدمن 🛡️",
+}[u["role"]]
+await message.answer(
+f"✨ أهلاً بك <b>{u['real_name']}</b>\n"
+f"• الصفة: <b>{role_label}</b>\n"
+f"• معرفك في تلغرام: <code>{u['telegram_id']}</code>\n\n"
+"اختر العملية المطلوبة:",
+reply_markup=main_menu_kb(u["role"]),
+)
+​@router.message(OnboardingStates.waiting_real_name)
+async def save_real_name(message: Message, state: FSMContext) -> None:
+name = (message.text or "").strip()
+if len(name) < 4 or " " not in name:
+await message.answer("⚠️ يرجى إدخال <b>الاسم واللقب الحقيقي</b> كاملاً (كلمتين على الأقل):")
+return
+async with aiosqlite.connect(DB_PATH) as db:
+await db.execute(
+"UPDATE users SET real_name = ? WHERE telegram_id = ?",
+(name, message.from_user.id),
+)
+await db.commit()
+await state.clear()
+u = await get_user(message.from_user.id)
+await message.answer(
+f"✅ تم تسجيل اسمك بنجاح: <b>{name}</b>",
+reply_markup=main_menu_kb(u["role"]),  # type: ignore
+)
+​@router.callback_query(F.data == "common:home")
+async def cb_home(call: CallbackQuery, state: FSMContext) -> None:
+await state.clear()
+u = await get_user(call.from_user.id)
+if not u:
+return
+await call.message.edit_text(
+f"🏠 القائمة الرئيسية — <b>{u['real_name']}</b>",
+reply_markup=main_menu_kb(u["role"]),
+)
+await call.answer()
+​@router.callback_query(F.data.startswith("auth:"))
+async def cb_auth_decision(call: CallbackQuery) -> None:
+_, action, session_id = call.data.split(":", 2)
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute(
+"SELECT * FROM auth_sessions WHERE session_id = ? AND telegram_id = ?",
+(session_id, call.from_user.id),
+)
+sess = await cur.fetchone()
+if not sess or sess["status"] != "pending":
+await call.answer("انتهت صلاحية طلب الدخول أو تمت معالجته مسبقاً.", show_alert=True)
+return
+​if action == "approve":
+token = secrets.token_urlsafe(32)
+await db.execute(
+"UPDATE auth_sessions SET status = 'approved', token = ? WHERE session_id = ?",
+(token, session_id),
+)
+await db.commit()
+await call.message.edit_text(
+"✅ <b>تم قبول تسجيل الدخول بنجاح!</b>\nتم فتح تطبيق القسم تلقائياً."
+)
+await call.answer("تم تأكيد الدخول ✅")
+else:
+await db.execute(
+"UPDATE auth_sessions SET status = 'rejected' WHERE session_id = ?",
+(session_id,),
+)
+await db.commit()
+await call.message.edit_text("🚫 <b>تم رفض طلب تسجيل الدخول.</b>")
+await call.answer("تم رفض الطلب 🚫")
+​@router.callback_query(F.data == "common:channels")
+async def cb_channels(call: CallbackQuery) -> None:
+u = await get_user(call.from_user.id)
+channels = await get_channels()
+rows: list[list[InlineKeyboardButton]] = []
+allowed_keys = ["public_class", "combined"]
+if u and u["role"] in ("teacher", "admin"):
+allowed_keys.append("teachers_only")
+​for k in allowed_keys:
+ch = channels.get(k, {})
+link = ch.get("invite_link", "").strip()
+if link.startswith("http"):
+rows.append([styled_button(f"🔗 {ch['title']}", url=link, style=ButtonStyle.PRIMARY)])
+​text = "📢 <b>قنوات القسم المتاحة لك:</b>" if rows else "📡 لم يقم الأدمن بربط روابط القنوات بعد."
+rows.append([styled_button("🏠 رجوع", callback_data="common:home")])
+await call.message.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+await call.answer()
+​@router.callback_query(F.data == "files:upload")
+async def cb_files_upload(call: CallbackQuery, state: FSMContext) -> None:
+u = await get_user(call.from_user.id)
+if not u:
+return
+if u["role"] == "teacher" and u["subject"]:
+await state.update_data(subject=u["subject"], category="lesson")
+await state.set_state(UploadFileStates.waiting_title)
+await call.message.edit_text(f"📤 رفع ملف لمادة <b>{u['subject']}</b>\nأرسل عنوان الملف الآن:")
+else:
+rows = [[styled_button(s, callback_data=f"upload_subj:{s}", style=ButtonStyle.PRIMARY)] for s in SUBJECTS]
+rows.append([styled_button("إلغاء", callback_data="common:home", style=ButtonStyle.DANGER)])
+await state.set_state(UploadFileStates.choosing_subject)
+await call.message.edit_text("📚 اختر المادة:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+await call.answer()
+​@router.callback_query(UploadFileStates.choosing_subject, F.data.startswith("upload_subj:"))
+async def cb_upload_subject(call: CallbackQuery, state: FSMContext) -> None:
+subj = call.data.split(":", 1)[1]
+await state.update_data(subject=subj, category="shared")
+await state.set_state(UploadFileStates.waiting_title)
+await call.message.edit_text(f"📝 أرسل عنوان الملف لمادة <b>{subj}</b>:")
+await call.answer()
+​@router.message(UploadFileStates.waiting_title)
+async def msg_upload_title(message: Message, state: FSMContext) -> None:
+await state.update_data(title=(message.text or "ملف").strip())
+await state.set_state(UploadFileStates.waiting_document)
+await message.answer("📎 أرسل الملف الآن (PDF، صورة، مستند...):")
+​@router.message(UploadFileStates.waiting_document, F.document | F.photo)
+async def msg_upload_doc(message: Message, state: FSMContext, bot: Bot) -> None:
+data = await state.get_data()
+u = await get_user(message.from_user.id)
+storage_id = await get_storage_chat_id()
+file_id = message.document.file_id if message.document else message.photo[-1].file_id
+file_name = message.document.file_name if message.document else f"photo_{message.message_id}.jpg"
+storage_msg_id = 0
+​if storage_id:
+try:
+caption = f"📁 <b>{data['title']}</b>\n• المادة: {data['subject']}\n• الناشر: {u['real_name'] if u else message.from_user.id}"
+sent = (
+await bot.send_document(storage_id, file_id, caption=caption)
+if message.document
+else await bot.send_photo(storage_id, file_id, caption=caption)
+)
+storage_msg_id = sent.message_id
+except Exception as e:
+logger.warning("Storage channel error: %s", e)
+​async with aiosqlite.connect(DB_PATH) as db:
+await db.execute(
+"INSERT INTO files (uploader_id, subject, title, file_id, storage_msg_id, file_name, category) VALUES (?, ?, ?, ?, ?, ?, ?)",
+(message.from_user.id, data["subject"], data["title"], file_id, storage_msg_id, file_name or "", data.get("category", "shared")),
+)
+await db.commit()
+​await state.clear()
+await message.answer(
+f"✅ تم حفظ الملف <b>{data['title']}</b> بنجاح!",
+reply_markup=main_menu_kb(u["role"] if u else "student"),
+)
+​@router.callback_query(F.data == "files:browse")
+async def cb_files_browse(call: CallbackQuery) -> None:
+rows = [[styled_button(f"📘 {s}", callback_data=f"files_list:{s}", style=ButtonStyle.PRIMARY)] for s in SUBJECTS]
+rows.append([styled_button("🏠 رجوع", callback_data="common:home")])
+await call.message.edit_text("📂 اختر المادة:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+await call.answer()
+​@router.callback_query(F.data.startswith("files_list:"))
+async def cb_files_list(call: CallbackQuery) -> None:
+subj = call.data.split(":", 1)[1]
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute("SELECT id, title, category FROM files WHERE subject = ? ORDER BY id DESC LIMIT 15", (subj,))
+items = await cur.fetchall()
+if not items:
+await call.message.edit_text(f"📂 لا توجد ملفات حالياً لمادة <b>{subj}</b>.", reply_markup=back_home_kb())
+await call.answer()
+return
+rows = [
+[styled_button(f"📄 {it['title']}", callback_data=f"file_dl:{it['id']}", style=ButtonStyle.SUCCESS if it["category"] == "correction" else ButtonStyle.PRIMARY)]
+for it in items
+]
+rows.append([styled_button("🔙 المواد", callback_data="files:browse")])
+await call.message.edit_text(f"📂 ملفات مادة <b>{subj}</b>:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+await call.answer()
+​@router.callback_query(F.data.startswith("file_dl:"))
+async def cb_file_dl(call: CallbackQuery, bot: Bot) -> None:
+fid = int(call.data.split(":", 1)[1])
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute("SELECT * FROM files WHERE id = ?", (fid,))
+row = await cur.fetchone()
+if not row:
+await call.answer("الملف غير موجود.", show_alert=True)
+return
+try:
+await bot.send_document(call.from_user.id, row["file_id"], caption=f"📄 <b>{row['title']}</b>\n• المادة: {row['subject']}")
+except Exception:
+await bot.send_photo(call.from_user.id, row["file_id"], caption=f"🖼️ <b>{row['title']}</b>\n• المادة: {row['subject']}")
+await call.answer("تم إرسال الملف 📤")
+​@router.callback_query(F.data == "student:grades")
+async def cb_student_grades(call: CallbackQuery) -> None:
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute("SELECT * FROM grades WHERE student_id = ? ORDER BY id DESC", (call.from_user.id,))
+grades = await cur.fetchall()
+if not grades:
+await call.message.edit_text("📊 لم يتم رفع أي نقاط لك حتى الآن.", reply_markup=back_home_kb())
+await call.answer()
+return
+lines = ["📊 <b>كشف نقاطك والتصحيح النموذجي:</b>\n"]
+rows: list[list[InlineKeyboardButton]] = []
+for g in grades:
+ratio = g["score"] / max(g["max_score"], 1)
+badge = "🟢" if ratio >= 0.7 else ("🔵" if ratio >= 0.5 else "🔴")
+lines.append(f"{badge} <b>{g['subject']}</b> — {g['exam_title']}: <b>{g['score']}/{g['max_score']}</b>")
+if g["correction_file_id"]:
+rows.append([styled_button(f"📥 التصحيح: {g['subject']} ({g['exam_title']})", callback_data=f"corr_dl:{g['id']}", style=ButtonStyle.SUCCESS)])
+rows.append([styled_button("🏠 القائمة الرئيسية", callback_data="common:home", style=ButtonStyle.PRIMARY)])
+await call.message.edit_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+await call.answer()
+​@router.callback_query(F.data.startswith("corr_dl:"))
+async def cb_corr_dl(call: CallbackQuery, bot: Bot) -> None:
+gid = int(call.data.split(":", 1)[1])
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute("SELECT * FROM grades WHERE id = ?", (gid,))
+g = await cur.fetchone()
+if not g or not g["correction_file_id"]:
+await call.answer("التصحيح غير متوفر.", show_alert=True)
+return
+await bot.send_document(call.from_user.id, g["correction_file_id"], caption=f"✅ التصحيح النموذجي — <b>{g['subject']} ({g['exam_title']})</b>")
+await call.answer("تم الإرسال 📥")
+​@router.callback_query(F.data == "student:teachers")
+async def cb_student_teachers(call: CallbackQuery) -> None:
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute("SELECT * FROM users WHERE role = 'teacher' AND is_banned = 0")
+teachers = await cur.fetchall()
+if not teachers:
+await call.message.edit_text("👨‍🏫 لا يوجد أساتذة مسجلون حالياً.", reply_markup=back_home_kb())
+await call.answer()
+return
+rows: list[list[InlineKeyboardButton]] = []
+for t in teachers:
+label = f"👨‍🏫 {t['real_name'] or t['telegram_id']} ({t['subject'] or 'أستاذ'})"
+if t["username"]:
+rows.append([styled_button(f"💬 {label}", url=f"https://t.me/{t['username']}", style=ButtonStyle.PRIMARY)])
+else:
+rows.append([styled_button(f"✉️ مراسلة {label}", callback_data=f"dm_teacher:{t['telegram_id']}", style=ButtonStyle.PRIMARY)])
+rows.append([styled_button("🏠 رجوع", callback_data="common:home")])
+await call.message.edit_text("💬 <b>اختر الأستاذ للمحادثة في الخاص:</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+await call.answer()
+​@router.callback_query(F.data.startswith("dm_teacher:"))
+async def cb_dm_teacher(call: CallbackQuery, state: FSMContext) -> None:
+await state.update_data(target_teacher_id=int(call.data.split(":", 1)[1]))
+await state.set_state(PrivateMsgStates.waiting_message)
+await call.message.edit_text("✍️ اكتب رسالتك للأستاذ:")
+await call.answer()
+​@router.message(PrivateMsgStates.waiting_message)
+async def msg_relay_teacher(message: Message, state: FSMContext, bot: Bot) -> None:
+data = await state.get_data()
+u = await get_user(message.from_user.id)
+try:
+await bot.send_message(
+data["target_teacher_id"],
+f"📩 <b>رسالة خاصة من التلميذ {u['real_name'] if u else message.from_user.id}:</b>\n\n{message.text}",
+)
+await message.answer("✅ تم إرسال رسالتك للأستاذ في الخاص.", reply_markup=back_home_kb())
+except Exception:
+await message.answer("⚠️ تعذر إيصال الرسالة.", reply_markup=back_home_kb())
+await state.clear()
+​@router.callback_query(F.data == "teacher:add_grade")
+async def cb_teacher_add_grade(call: CallbackQuery, state: FSMContext) -> None:
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute("SELECT telegram_id, real_name FROM users WHERE role = 'student' AND is_banned = 0")
+students = await cur.fetchall()
+if not students:
+await call.message.edit_text("لا يوجد تلاميذ مسجلون حالياً.", reply_markup=back_home_kb())
+await call.answer()
+return
+rows = [[styled_button(f"🎓 {s['real_name'] or s['telegram_id']}", callback_data=f"grade_stu:{s['telegram_id']}", style=ButtonStyle.PRIMARY)] for s in students[:25]]
+rows.append([styled_button("إلغاء", callback_data="common:home", style=ButtonStyle.DANGER)])
+await state.set_state(AddGradeStates.choosing_student)
+await call.message.edit_text("📝 اختر التلميذ:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+await call.answer()
+​@router.callback_query(AddGradeStates.choosing_student, F.data.startswith("grade_stu:"))
+async def cb_grade_student(call: CallbackQuery, state: FSMContext) -> None:
+await state.update_data(student_id=int(call.data.split(":", 1)[1]))
+await state.set_state(AddGradeStates.waiting_exam_title)
+await call.message.edit_text("📌 أرسل عنوان الفرض أو الاختبار:")
+await call.answer()
+​@router.message(AddGradeStates.waiting_exam_title)
+async def msg_grade_title(message: Message, state: FSMContext) -> None:
+await state.update_data(exam_title=(message.text or "فرض").strip())
+await state.set_state(AddGradeStates.waiting_score)
+await message.answer("🔢 أرسل النقطة من 20:")
+​@router.message(AddGradeStates.waiting_score)
+async def msg_grade_score(message: Message, state: FSMContext) -> None:
+try:
+score = float((message.text or "").replace(",", ".").strip())
+except ValueError:
+await message.answer("⚠️ يرجى إدخال رقم صحيح أو عشري:")
+return
+await state.update_data(score=score)
+await state.set_state(AddGradeStates.waiting_correction)
+kb = InlineKeyboardMarkup(inline_keyboard=[[styled_button("تخطي بدون ملف تصحيح", callback_data="grade:skip_corr", style=ButtonStyle.PRIMARY)]])
+await message.answer("📎 أرسل ملف <b>التصحيح النموذجي (PDF)</b> أو اضغط تخطي:", reply_markup=kb)
+​async def _finalize_grade(bot: Bot, teacher_id: int, data: dict[str, Any], corr_file_id: str = "", corr_title: str = "") -> None:
+teacher = await get_user(teacher_id)
+subject = teacher["subject"] if teacher and teacher["subject"] else "مادة عامة"
+async with aiosqlite.connect(DB_PATH) as db:
+await db.execute(
+"INSERT INTO grades (student_id, teacher_id, subject, exam_title, score, max_score, correction_file_id, correction_title) VALUES (?, ?, ?, ?, ?, 20.0, ?, ?)",
+(data["student_id"], teacher_id, subject, data["exam_title"], data["score"], corr_file_id, corr_title),
+)
+await db.commit()
+try:
+await bot.send_message(
+data["student_id"],
+f"📊 <b>تم رفع نقطة جديدة لك!</b>\n• المادة: <b>{subject}</b>\n• التقييم: {data['exam_title']}\n• النقطة: <b>{data['score']}/20</b>",
+)
+except Exception:
+pass
+​@router.callback_query(AddGradeStates.waiting_correction, F.data == "grade:skip_corr")
+async def cb_grade_skip_corr(call: CallbackQuery, state: FSMContext, bot: Bot) -> None:
+await _finalize_grade(bot, call.from_user.id, await state.get_data())
+await state.clear()
+await call.message.edit_text("✅ تم حفظ النقطة وإشعار التلميذ!", reply_markup=back_home_kb())
+await call.answer()
+​@router.message(AddGradeStates.waiting_correction, F.document)
+async def msg_grade_corr_doc(message: Message, state: FSMContext, bot: Bot) -> None:
+data = await state.get_data()
+storage_id = await get_storage_chat_id()
+file_id = message.document.file_id
+if storage_id:
+try:
+await bot.send_document(storage_id, file_id, caption=f"✅ تصحيح نموذجي: {data['exam_title']}")
+except Exception:
+pass
+await _finalize_grade(bot, message.from_user.id, data, file_id, message.document.file_name or "التصحيح النموذجي")
+await state.clear()
+await message.answer("✅ تم حفظ النقطة والتصحيح النموذجي!", reply_markup=back_home_kb())
+​@router.callback_query(F.data == "teacher:announce")
+async def cb_teacher_announce(call: CallbackQuery, state: FSMContext) -> None:
+kb = InlineKeyboardMarkup(
+inline_keyboard=[
+[styled_button("📢 إرسال لجميع التلاميذ", callback_data="ann_mode:all", style=ButtonStyle.SUCCESS)],
+[styled_button("🎯 اختيار تلاميذ محددين", callback_data="ann_mode:specific", style=ButtonStyle.PRIMARY)],
+[styled_button("إلغاء", callback_data="common:home", style=ButtonStyle.DANGER)],
+]
+)
+await state.set_state(AnnouncementStates.choosing_target_mode)
+await call.message.edit_text("📣 اختر الفئة المستهدفة:", reply_markup=kb)
+await call.answer()
+​@router.callback_query(AnnouncementStates.choosing_target_mode, F.data == "ann_mode:all")
+async def cb_ann_all(call: CallbackQuery, state: FSMContext) -> None:
+await state.update_data(target_type="all", target_ids=[])
+await state.set_state(AnnouncementStates.waiting_body)
+await call.message.edit_text("✍️ اكتب نص الإعلان الموجه لجميع التلاميذ:")
+await call.answer()
+​@router.callback_query(AnnouncementStates.choosing_target_mode, F.data == "ann_mode:specific")
+async def cb_ann_specific(call: CallbackQuery, state: FSMContext) -> None:
+await state.update_data(target_type="specific", target_ids=[])
+await state.set_state(AnnouncementStates.selecting_students)
+await _render_student_selector(call, [])
+await call.answer()
+​async def _render_student_selector(call: CallbackQuery, selected: list[int]) -> None:
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute("SELECT telegram_id, real_name FROM users WHERE role = 'student' AND is_banned = 0")
+students = await cur.fetchall()
+rows = [
+[styled_button(f"{'✅' if s['telegram_id'] in selected else '⬜'} {s['real_name'] or s['telegram_id']}", callback_data=f"ann_tog:{s['telegram_id']}", style=ButtonStyle.SUCCESS if s["telegram_id"] in selected else None)]
+for s in students[:20]
+]
+rows.append([styled_button("➡️ متابعة لكتابة الإعلان", callback_data="ann_done_sel", style=ButtonStyle.PRIMARY)])
+await call.message.edit_text(f"🎯 حدد التلاميذ ({len(selected)} محدد):", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+​@router.callback_query(AnnouncementStates.selecting_students, F.data.startswith("ann_tog:"))
+async def cb_ann_toggle(call: CallbackQuery, state: FSMContext) -> None:
+sid = int(call.data.split(":", 1)[1])
+selected = list((await state.get_data()).get("target_ids", []))
+if sid in selected:
+selected.remove(sid)
+else:
+selected.append(sid)
+await state.update_data(target_ids=selected)
+await _render_student_selector(call, selected)
+await call.answer()
+​@router.callback_query(AnnouncementStates.selecting_students, F.data == "ann_done_sel")
+async def cb_ann_done_sel(call: CallbackQuery, state: FSMContext) -> None:
+if not (await state.get_data()).get("target_ids"):
+await call.answer("اختر تلميذاً واحداً على الأقل.", show_alert=True)
+return
+await state.set_state(AnnouncementStates.waiting_body)
+await call.message.edit_text("✍️ اكتب نص الإعلان الآن:")
+await call.answer()
+​@router.message(AnnouncementStates.waiting_body)
+async def msg_ann_body(message: Message, state: FSMContext, bot: Bot) -> None:
+data = await state.get_data()
+teacher = await get_user(message.from_user.id)
+sent_count = await send_announcement(
+bot,
+message.from_user.id,
+f"إعلان من {teacher['real_name'] if teacher else 'الأستاذ'}",
+(message.text or "").strip(),
+data["target_type"],
+data.get("target_ids", []),
+)
+await state.clear()
+await message.answer(f"✅ تم إرسال الإعلان إلى <b>{sent_count}</b> تلميذ!", reply_markup=main_menu_kb(teacher["role"] if teacher else "teacher"))
+​async def send_announcement(bot: Bot, teacher_id: int, title: str, body: str, target_type: str, target_ids: list[int]) -> int:
+async with aiosqlite.connect(DB_PATH) as db:
+await db.execute(
+"INSERT INTO announcements (teacher_id, title, body, target_type, target_ids) VALUES (?, ?, ?, ?, ?)",
+(teacher_id, title, body, target_type, json.dumps(target_ids)),
+)
+await db.commit()
+if target_type == "all":
+cur = await db.execute("SELECT telegram_id FROM users WHERE role = 'student' AND is_banned = 0")
+recipients = [r[0] for r in await cur.fetchall()]
+else:
+recipients = [int(x) for x in target_ids]
+sent = 0
+for uid in recipients:
+try:
+await bot.send_message(uid, f"📣 <b>{title}</b>\n\n{body}")
+sent += 1
+except Exception:
+pass
+return sent
+​@router.callback_query(F.data == "admin:panel")
+async def cb_admin_panel(call: CallbackQuery) -> None:
+u = await get_user(call.from_user.id)
+if not u or u["role"] != "admin":
+await call.answer("غير مصرح لك.", show_alert=True)
+return
+await call.message.edit_text("⚙️ <b>لوحة تحكم الأدمن الشاملة:</b>", reply_markup=main_menu_kb("admin"))
+await call.answer()
+​@router.callback_query(F.data == "admin:stats")
+async def cb_admin_stats(call: CallbackQuery) -> None:
+async with aiosqlite.connect(DB_PATH) as db:
+students = (await (await db.execute("SELECT COUNT() FROM users WHERE role='student'")).fetchone())[0]
+teachers = (await (await db.execute("SELECT COUNT() FROM users WHERE role='teacher'")).fetchone())[0]
+files_c = (await (await db.execute("SELECT COUNT() FROM files")).fetchone())[0]
+grades_c = (await (await db.execute("SELECT COUNT() FROM grades")).fetchone())[0]
+await call.message.edit_text(
+f"📊 <b>إحصائيات القسم:</b>\n• التلاميذ: <b>{students}</b>\n• الأساتذة: <b>{teachers}</b>\n• الملفات: <b>{files_c}</b>\n• النقاط: <b>{grades_c}</b>",
+reply_markup=back_home_kb(),
+)
+await call.answer()
+​@router.callback_query(F.data == "admin:users")
+async def cb_admin_users(call: CallbackQuery) -> None:
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute("SELECT * FROM users ORDER BY created_at DESC LIMIT 20")
+users = await cur.fetchall()
+rows = [
+[styled_button(f"{'🚫' if x['is_banned'] else ('👨‍🏫' if x['role']=='teacher' else '🎓')} {x['real_name'] or x['telegram_id']}", callback_data=f"adm_u:{x['telegram_id']}", style=ButtonStyle.DANGER if x["is_banned"] else ButtonStyle.PRIMARY)]
+for x in users
+]
+rows.append([styled_button("🏠 رجوع", callback_data="common:home")])
+await call.message.edit_text("👥 <b>اختر مستخدماً لإدارة صلاحياته:</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+await call.answer()
+​@router.callback_query(F.data.startswith("adm_u:"))
+async def cb_admin_user_detail(call: CallbackQuery) -> None:
+uid = int(call.data.split(":", 1)[1])
+u = await get_user(uid)
+if not u:
+return
+kb = InlineKeyboardMarkup(
+inline_keyboard=[
+[styled_button("👨‍🏫 تعيين كأستاذ وتحديد مادته", callback_data=f"adm_mk_t:{uid}", style=ButtonStyle.SUCCESS)],
+[styled_button("🎓 إعادة كتلميذ", callback_data=f"adm_mk_s:{uid}", style=ButtonStyle.PRIMARY)],
+[styled_button("✅ فك الحظر" if u["is_banned"] else "🚫 حظر المستخدم", callback_data=f"adm_ban:{uid}", style=ButtonStyle.SUCCESS if u["is_banned"] else ButtonStyle.DANGER)],
+[styled_button("🔙 المستخدمون", callback_data="admin:users")],
+]
+)
+await call.message.edit_text(
+f"👤 <b>{u['real_name'] or 'بدون اسم'}</b>\n• المعرف: <code>{u['telegram_id']}</code> (@{u['username'] or 'لا يوجد'})\n• الصفة: <b>{u['role']}</b> | المادة: <b>{u['subject'] or '-'}</b>",
+reply_markup=kb,
+)
+await call.answer()
+​@router.callback_query(F.data.startswith("adm_mk_t:"))
+async def cb_adm_mk_teacher(call: CallbackQuery, state: FSMContext) -> None:
+await state.update_data(promote_uid=int(call.data.split(":", 1)[1]))
+await state.set_state(AdminStates.waiting_teacher_subject)
+await call.message.edit_text("📚 أرسل اسم المادة التي سيتولاها هذا الأستاذ:")
+await call.answer()
+​@router.message(AdminStates.waiting_teacher_subject)
+async def msg_adm_teacher_subject(message: Message, state: FSMContext) -> None:
+data = await state.get_data()
+subj = (message.text or "").strip()
+async with aiosqlite.connect(DB_PATH) as db:
+await db.execute("UPDATE users SET role = 'teacher', subject = ? WHERE telegram_id = ?", (subj, data["promote_uid"]))
+await db.commit()
+await state.clear()
+await message.answer(f"✅ تم تعيين الأستاذ بنجاح لمادة <b>{subj}</b>!", reply_markup=back_home_kb())
+​@router.callback_query(F.data.startswith("adm_mk_s:"))
+async def cb_adm_mk_student(call: CallbackQuery) -> None:
+uid = int(call.data.split(":", 1)[1])
+async with aiosqlite.connect(DB_PATH) as db:
+await db.execute("UPDATE users SET role = 'student', subject = '' WHERE telegram_id = ?", (uid,))
+await db.commit()
+await call.answer("تم التغيير إلى تلميذ 🎓")
+await cb_admin_user_detail(call)
+​@router.callback_query(F.data.startswith("adm_ban:"))
+async def cb_adm_ban(call: CallbackQuery) -> None:
+uid = int(call.data.split(":", 1)[1])
+u = await get_user(uid)
+if u:
+async with aiosqlite.connect(DB_PATH) as db:
+await db.execute("UPDATE users SET is_banned = ? WHERE telegram_id = ?", (0 if u["is_banned"] else 1, uid))
+await db.commit()
+await call.answer("تم التحديث.")
+await cb_admin_user_detail(call)
+​@router.callback_query(F.data == "admin:channels")
+async def cb_admin_channels(call: CallbackQuery) -> None:
+channels = await get_channels()
+rows = [
+[styled_button(f"📡 {ch['title']} ({'مربوطة ✅' if ch['chat_id'] or ch['invite_link'] else 'غير مربوطة'})", callback_data=f"adm_ch:{k}", style=ButtonStyle.SUCCESS if (ch["chat_id"] or ch["invite_link"]) else ButtonStyle.PRIMARY)]
+for k, ch in channels.items()
+]
+rows.append([styled_button("🏠 رجوع", callback_data="common:home")])
+await call.message.edit_text("📡 <b>إدارة قنوات القسم والتخزين الـ 4:</b>", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+await call.answer()
+​@router.callback_query(F.data.startswith("adm_ch:"))
+async def cb_admin_ch_edit(call: CallbackQuery, state: FSMContext) -> None:
+key = call.data.split(":", 1)[1]
+await state.update_data(ch_key=key)
+await state.set_state(AdminStates.waiting_channel_value)
+await call.message.edit_text(f"📡 تعديل <b>{CHANNEL_META[key]}</b>:\nأرسل معرف القناة والرابط مفصولين بمسافة:\n<code>-1001234567890 https://t.me/+InviteLink</code>")
+await call.answer()
+​@router.message(AdminStates.waiting_channel_value)
+async def msg_admin_ch_save(message: Message, state: FSMContext) -> None:
+data = await state.get_data()
+parts = (message.text or "").strip().split(maxsplit=1)
+async with aiosqlite.connect(DB_PATH) as db:
+await db.execute("UPDATE channels SET chat_id = ?, invite_link = ? WHERE key = ?", (parts[0] if parts else "", parts[1] if len(parts) > 1 else "", data["ch_key"]))
+await db.commit()
+await state.clear()
+await message.answer(f"✅ تم تحديث <b>{CHANNEL_META[data['ch_key']]}</b>!", reply_markup=back_home_kb())
+​@router.callback_query(F.data == "admin:broadcast")
+async def cb_admin_broadcast(call: CallbackQuery, state: FSMContext) -> None:
+await state.set_state(AdminStates.waiting_broadcast)
+await call.message.edit_text("📣 أرسل نص الإعلان العام:")
+await call.answer()
+​@router.message(AdminStates.waiting_broadcast)
+async def msg_admin_broadcast(message: Message, state: FSMContext, bot: Bot) -> None:
+sent = await send_announcement(bot, message.from_user.id, "إعلان من إدارة القسم", message.text or "", "all", [])
+await state.clear()
+await message.answer(f"✅ تم إرسال الإعلان العام إلى {sent} مستخدم.", reply_markup=back_home_kb())
+​==============================================================================
+​Production REST API for Flutter App (Shared Local SQLite + CORS)
+​==============================================================================
+​@web.middleware
+async def cors_middleware(request: web.Request, handler: Any) -> web.StreamResponse:
+if request.method == "OPTIONS":
+resp = web.Response(status=204)
+else:
+resp = await handler(request)
+resp.headers["Access-Control-Allow-Origin"] = "*"
+resp.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+return resp
+​def create_api_server(bot: Bot) -> web.Application:
+app = web.Application(middlewares=[cors_middleware], client_max_size=50 * 1024 * 1024)
+​async def auth_user(request: web.Request) -> Optional[dict[str, Any]]:
+token = request.headers.get("Authorization", "").replace("Bearer ", "").strip()
+if not token:
+return None
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute("SELECT telegram_id FROM auth_sessions WHERE token = ? AND status = 'approved'", (token,))
+row = await cur.fetchone()
+return await get_user(row["telegram_id"]) if row else None
+​async def api_health(request: web.Request) -> web.Response:
+return web.json_response({"status": "ok", "service": "kism.bot"})
+​async def api_auth_request(request: web.Request) -> web.Response:
+body = await request.json()
+user = await find_user_by_identifier(str(body.get("identifier", "")))
+if not user:
+return web.json_response({"error": "لم يتم العثور على الحساب. ابدأ البوت عبر /start أولاً."}, status=404)
+if user["is_banned"]:
+return web.json_response({"error": "هذا الحساب محظور."}, status=403)
+​session_id = secrets.token_hex(12)
+code = "".join(secrets.choice(string.digits) for _ in range(6))
+async with aiosqlite.connect(DB_PATH) as db:
+await db.execute(
+"INSERT INTO auth_sessions (session_id, telegram_id, code, status) VALUES (?, ?, ?, 'pending')",
+(session_id, user["telegram_id"], code),
+)
+await db.commit()
+​kb = InlineKeyboardMarkup(
+inline_keyboard=[[
+styled_button("✅ قبول تسجيل الدخول", callback_data=f"auth:approve:{session_id}", style=ButtonStyle.SUCCESS),
+styled_button("❌ رفض", callback_data=f"auth:reject:{session_id}", style=ButtonStyle.DANGER),
+]]
+)
+now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+await bot.send_message(
+user["telegram_id"],
+f"🔐 <b>طلب تسجيل دخول جديد إلى تطبيق القسم (Kism Flutter)</b>\n\n"
+f"• الوقت: <code>{now_str}</code>\n"
+f"• رمز التأكيد: <code>{code}</code>\n\n"
+"اضغط على <b>قبول تسجيل الدخول</b> أو أدخل الرمز في التطبيق:",
+reply_markup=kb,
+)
+return web.json_response({"session_id": session_id, "status": "pending"})
+​async def api_auth_status(request: web.Request) -> web.Response:
+sid = request.match_info["session_id"]
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute("SELECT * FROM auth_sessions WHERE session_id = ?", (sid,))
+sess = await cur.fetchone()
+if not sess:
+return web.json_response({"error": "جلسة غير صالحة"}, status=404)
+resp: dict[str, Any] = {"status": sess["status"]}
+if sess["status"] == "approved":
+resp["token"] = sess["token"]
+resp["user"] = await get_user(sess["telegram_id"])
+return web.json_response(resp)
+​async def api_auth_verify_code(request: web.Request) -> web.Response:
+body = await request.json()
+sid, code = body.get("session_id", ""), str(body.get("code", "")).strip()
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute("SELECT * FROM auth_sessions WHERE session_id = ? AND code = ? AND status = 'pending'", (sid, code))
+sess = await cur.fetchone()
+if not sess:
+return web.json_response({"error": "الرمز غير صحيح أو منتهي الصلاحية."}, status=400)
+token = secrets.token_urlsafe(32)
+await db.execute("UPDATE auth_sessions SET status = 'approved', token = ? WHERE session_id = ?", (token, sid))
+await db.commit()
+return web.json_response({"status": "approved", "token": token, "user": await get_user(sess["telegram_id"])})
+​async def api_onboarding_name(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u:
+return web.json_response({"error": "Unauthorized"}, status=401)
+name = str((await request.json()).get("real_name", "")).strip()
+if len(name) < 4 or " " not in name:
+return web.json_response({"error": "يرجى إدخال الاسم واللقب الحقيقي كاملاً."}, status=400)
+async with aiosqlite.connect(DB_PATH) as db:
+await db.execute("UPDATE users SET real_name = ? WHERE telegram_id = ?", (name, u["telegram_id"]))
+await db.commit()
+return web.json_response({"user": await get_user(u["telegram_id"])})
+​async def api_me(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u:
+return web.json_response({"error": "Unauthorized"}, status=401)
+return web.json_response({"user": u, "channels": await get_channels(), "subjects": SUBJECTS})
+​async def api_grades(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u:
+return web.json_response({"error": "Unauthorized"}, status=401)
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+if u["role"] == "student":
+cur = await db.execute("SELECT * FROM grades WHERE student_id = ? ORDER BY id DESC", (u["telegram_id"],))
+else:
+cur = await db.execute(
+"SELECT g.*, u.real_name AS student_name FROM grades g LEFT JOIN users u ON g.student_id = u.telegram_id ORDER BY g.id DESC LIMIT 150"
+)
+return web.json_response({"grades": [dict(r) for r in await cur.fetchall()]})
+​async def api_add_grade(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u or u["role"] not in ("teacher", "admin"):
+return web.json_response({"error": "Forbidden"}, status=403)
+corr_file_id, corr_title = "", ""
+if request.content_type.startswith("multipart/"):
+reader = await request.multipart()
+student_id, exam_title, score, file_bytes, file_name = 0, "", 0.0, b"", ""
+async for field in reader:
+if field.name == "student_id":
+student_id = int(await field.text())
+elif field.name == "exam_title":
+exam_title = (await field.text()).strip()
+elif field.name == "score":
+score = float((await field.text()).replace(",", "."))
+elif field.name == "correction_file":
+file_name = field.filename or "correction.pdf"
+file_bytes = await field.read()
+if file_bytes:
+storage_id = await get_storage_chat_id()
+if not storage_id:
+return web.json_response({"error": "يرجى ربط قناة التخزين الخاصة أولاً من لوحة الأدمن."}, status=400)
+sent = await bot.send_document(storage_id, BufferedInputFile(file_bytes, filename=file_name), caption=f"✅ تصحيح نموذجي: {exam_title}")
+corr_file_id = sent.document.file_id
+corr_title = file_name
+else:
+body = await request.json()
+student_id = int(body["student_id"])
+exam_title = str(body["exam_title"]).strip()
+score = float(body["score"])
+await _finalize_grade(bot, u["telegram_id"], {"student_id": student_id, "exam_title": exam_title, "score": score}, corr_file_id, corr_title)
+return web.json_response({"ok": True})
+​async def api_send_correction(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u:
+return web.json_response({"error": "Unauthorized"}, status=401)
+gid = int(request.match_info["id"])
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute("SELECT * FROM grades WHERE id = ?", (gid,))
+g = await cur.fetchone()
+if not g or not g["correction_file_id"]:
+return web.json_response({"error": "لا يوجد ملف تصحيح مرفق."}, status=404)
+await bot.send_document(u["telegram_id"], g["correction_file_id"], caption=f"✅ التصحيح النموذجي — {g['subject']} ({g['exam_title']})")
+return web.json_response({"ok": True})
+​async def api_files(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u:
+return web.json_response({"error": "Unauthorized"}, status=401)
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute(
+"SELECT f.*, u.real_name AS uploader_name, u.role AS uploader_role FROM files f LEFT JOIN users u ON f.uploader_id = u.telegram_id ORDER BY f.id DESC LIMIT 150"
+)
+return web.json_response({"files": [dict(r) for r in await cur.fetchall()]})
+​async def api_upload_file(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u:
+return web.json_response({"error": "Unauthorized"}, status=401)
+reader = await request.multipart()
+title, subject, category, file_bytes, file_name = "", u["subject"] or SUBJECTS[0], "shared", b"", "file.bin"
+async for field in reader:
+if field.name == "title":
+title = (await field.text()).strip()
+elif field.name == "subject":
+subject = (await field.text()).strip()
+elif field.name == "category":
+category = (await field.text()).strip()
+elif field.name == "file":
+file_name = field.filename or "file.bin"
+file_bytes = await field.read()
+storage_id = await get_storage_chat_id()
+if not storage_id:
+return web.json_response({"error": "لم يتم ربط قناة التخزين الخاصة من لوحة الأدمن."}, status=400)
+sent = await bot.send_document(
+storage_id,
+BufferedInputFile(file_bytes, filename=file_name),
+caption=f"📁 {title or file_name}\n• المادة: {subject}\n• الناشر: {u['real_name']}",
+)
+async with aiosqlite.connect(DB_PATH) as db:
+await db.execute(
+"INSERT INTO files (uploader_id, subject, title, file_id, storage_msg_id, file_name, category) VALUES (?, ?, ?, ?, ?, ?, ?)",
+(u["telegram_id"], subject, title or file_name, sent.document.file_id, sent.message_id, file_name, category),
+)
+await db.commit()
+return web.json_response({"ok": True})
+​async def api_send_file_to_me(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u:
+return web.json_response({"error": "Unauthorized"}, status=401)
+fid = int(request.match_info["id"])
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute("SELECT * FROM files WHERE id = ?", (fid,))
+row = await cur.fetchone()
+if not row:
+return web.json_response({"error": "الملف غير موجود."}, status=404)
+await bot.send_document(u["telegram_id"], row["file_id"], caption=f"📄 <b>{row['title']}</b>\n• المادة: {row['subject']}")
+return web.json_response({"ok": True})
+​async def api_teachers(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u:
+return web.json_response({"error": "Unauthorized"}, status=401)
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute("SELECT telegram_id, username, real_name, subject FROM users WHERE role = 'teacher' AND is_banned = 0")
+return web.json_response({"teachers": [dict(r) for r in await cur.fetchall()]})
+​async def api_message_teacher(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u:
+return web.json_response({"error": "Unauthorized"}, status=401)
+tid = int(request.match_info["id"])
+text = str((await request.json()).get("message", "")).strip()
+if not text:
+return web.json_response({"error": "الرسالة فارغة."}, status=400)
+await bot.send_message(tid, f"📩 <b>رسالة خاصة من {u['real_name'] or u['telegram_id']}:</b>\n\n{text}")
+return web.json_response({"ok": True})
+​async def api_students(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u or u["role"] not in ("teacher", "admin"):
+return web.json_response({"error": "Forbidden"}, status=403)
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute("SELECT telegram_id, username, real_name, is_banned FROM users WHERE role = 'student' ORDER BY real_name ASC")
+return web.json_response({"students": [dict(r) for r in await cur.fetchall()]})
+​async def api_announcements(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u:
+return web.json_response({"error": "Unauthorized"}, status=401)
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute(
+"SELECT a.*, u.real_name AS author_name, u.subject AS author_subject FROM announcements a LEFT JOIN users u ON a.teacher_id = u.telegram_id ORDER BY a.id DESC LIMIT 50"
+)
+items = [dict(r) for r in await cur.fetchall()]
+if u["role"] == "student":
+items = [x for x in items if x["target_type"] == "all" or u["telegram_id"] in json.loads(x["target_ids"] or "[]")]
+return web.json_response({"announcements": items})
+​async def api_create_announcement(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u or u["role"] not in ("teacher", "admin"):
+return web.json_response({"error": "Forbidden"}, status=403)
+body = await request.json()
+sent = await send_announcement(
+bot,
+u["telegram_id"],
+str(body.get("title", "إعلان جديد")).strip(),
+str(body.get("body", "")).strip(),
+str(body.get("target_type", "all")),
+list(body.get("target_ids", [])),
+)
+return web.json_response({"ok": True, "sent": sent})
+​async def api_admin_overview(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u or u["role"] != "admin":
+return web.json_response({"error": "Forbidden"}, status=403)
+async with aiosqlite.connect(DB_PATH) as db:
+students = (await (await db.execute("SELECT COUNT() FROM users WHERE role='student'")).fetchone())[0]
+teachers = (await (await db.execute("SELECT COUNT() FROM users WHERE role='teacher'")).fetchone())[0]
+files_c = (await (await db.execute("SELECT COUNT() FROM files")).fetchone())[0]
+grades_c = (await (await db.execute("SELECT COUNT() FROM grades")).fetchone())[0]
+ann_c = (await (await db.execute("SELECT COUNT(*) FROM announcements")).fetchone())[0]
+return web.json_response({"students": students, "teachers": teachers, "files": files_c, "grades": grades_c, "announcements": ann_c})
+​async def api_admin_users(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u or u["role"] != "admin":
+return web.json_response({"error": "Forbidden"}, status=403)
+async with aiosqlite.connect(DB_PATH) as db:
+db.row_factory = aiosqlite.Row
+cur = await db.execute("SELECT * FROM users ORDER BY created_at DESC")
+return web.json_response({"users": [dict(r) for r in await cur.fetchall()]})
+​async def api_admin_user_role(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u or u["role"] != "admin":
+return web.json_response({"error": "Forbidden"}, status=403)
+uid = int(request.match_info["id"])
+body = await request.json()
+async with aiosqlite.connect(DB_PATH) as db:
+await db.execute("UPDATE users SET role = ?, subject = ? WHERE telegram_id = ?", (body.get("role", "student"), body.get("subject", ""), uid))
+await db.commit()
+return web.json_response({"ok": True})
+​async def api_admin_user_ban(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u or u["role"] != "admin":
+return web.json_response({"error": "Forbidden"}, status=403)
+uid = int(request.match_info["id"])
+target = await get_user(uid)
+if target:
+async with aiosqlite.connect(DB_PATH) as db:
+await db.execute("UPDATE users SET is_banned = ? WHERE telegram_id = ?", (0 if target["is_banned"] else 1, uid))
+await db.commit()
+return web.json_response({"ok": True})
+​async def api_admin_channel(request: web.Request) -> web.Response:
+u = await auth_user(request)
+if not u or u["role"] != "admin":
+return web.json_response({"error": "Forbidden"}, status=403)
+key = request.match_info["key"]
+body = await request.json()
+async with aiosqlite.connect(DB_PATH) as db:
+await db.execute("UPDATE channels SET chat_id = ?, invite_link = ? WHERE key = ?", (str(body.get("chat_id", "")).strip(), str(body.get("invite_link", "")).strip(), key))
+await db.commit()
+return web.json_response({"ok": True})
+​app.router.add_get("/api/health", api_health)
+app.router.add_post("/api/auth/request", api_auth_request)
+app.router.add_get("/api/auth/status/{session_id}", api_auth_status)
+app.router.add_post("/api/auth/verify-code", api_auth_verify_code)
+app.router.add_post("/api/onboarding/name", api_onboarding_name)
+app.router.add_get("/api/me", api_me)
+app.router.add_get("/api/grades", api_grades)
+app.router.add_post("/api/grades", api_add_grade)
+app.router.add_post("/api/grades/{id}/send-correction", api_send_correction)
+app.router.add_get("/api/files", api_files)
+app.router.add_post("/api/files", api_upload_file)
+app.router.add_post("/api/files/{id}/send-to-me", api_send_file_to_me)
+app.router.add_get("/api/teachers", api_teachers)
+app.router.add_post("/api/teachers/{id}/message", api_message_teacher)
+app.router.add_get("/api/students", api_students)
+app.router.add_get("/api/announcements", api_announcements)
+app.router.add_post("/api/announcements", api_create_announcement)
+app.router.add_get("/api/admin/overview", api_admin_overview)
+app.router.add_get("/api/admin/users", api_admin_users)
+app.router.add_post("/api/admin/users/{id}/role", api_admin_user_role)
+app.router.add_post("/api/admin/users/{id}/ban", api_admin_user_ban)
+app.router.add_post("/api/admin/channels/{key}", api_admin_channel)
+return app
+​async def main() -> None:
+await init_db()
+bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+dp = Dispatcher(storage=MemoryStorage())
+dp.include_router(router)
+​api_app = create_api_server(bot)
+runner = web.AppRunner(api_app)
+await runner.setup()
+site = web.TCPSite(runner, WEB_HOST, WEB_PORT)
+await site.start()
+logger.info("Kism Local SQLite API running on http://%s:%s", WEB_HOST, WEB_PORT)
+logger.info("Kism Telegram Bot polling started...")
+try:
+await dp.start_polling(bot)
+finally:
+await runner.cleanup()
+await bot.session.close()
+​if name == "main":
+asyncio.run(main())
