@@ -1,4 +1,4 @@
-name: Build Kism Android APK
+name: Build 3AM3 Android APK
 
 on:
   push:
@@ -17,13 +17,29 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: Prepare Android project, App Logo & Permissions
+      - name: Regenerate launcher icons from app logo
         working-directory: kism_app
         run: |
-          flutter create . --platforms=android --project-name kism_app
-          rm -f test/widget_test.dart
           pip install --quiet pillow
-          python3 -c 'import os; from PIL import Image; p="android/app/src/main/AndroidManifest.xml"; s=open(p).read(); s=s.replace("<application","<uses-permission android:name=\"android.permission.INTERNET\"/>\n    <application",1) if "android.permission.INTERNET" not in s else s; s=s.replace("<application","<application android:usesCleartextTraffic=\"true\"",1) if "usesCleartextTraffic" not in s else s; open(p,"w").write(s); k="android/build.gradle.kts"; g=open(k).read() if os.path.exists(k) else ""; patch="\nsubprojects {\n    plugins.withId(\"com.android.library\") {\n        extensions.configure<com.android.build.gradle.LibraryExtension>(\"android\") {\n            compileSdk = 36\n        }\n    }\n}\n"; (open(k,"w").write(g+patch) if (k and os.path.exists(k) and "compileSdk = 36" not in g) else None); icon=Image.open("assets/icon/app_icon.png").convert("RGBA"); [icon.resize((sz,sz),Image.LANCZOS).save(f"android/app/src/main/res/mipmap-{dp}/ic_launcher.png") for dp,sz in [("mdpi",48),("hdpi",72),("xhdpi",96),("xxhdpi",144),("xxxhdpi",192)] if os.path.isdir(f"android/app/src/main/res/mipmap-{dp}")]'
+          python3 -c 'from PIL import Image; icon=Image.open("assets/icon/app_icon.png").convert("RGBA"); [icon.resize((sz,sz),Image.LANCZOS).save(f"android/app/src/main/res/mipmap-{dp}/ic_launcher.png") for dp,sz in [("mdpi",48),("hdpi",72),("xhdpi",96),("xxhdpi",144),("xxxhdpi",192)] if __import__("os").path.isdir(f"android/app/src/main/res/mipmap-{dp}")]'
+      - name: Restore release keystore from secrets (optional)
+        # Secrets (set in repo Settings > Secrets and variables > Actions):
+        #   KEYSTORE_BASE64  — base64 of android/app/release.keystore
+        #   KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
+        # When absent, the build falls back to the debug key (see
+        # kism_app/android/app/build.gradle.kts).
+        working-directory: kism_app
+        run: |
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > android/app/release.keystore
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=release.keystore\n' \
+              "${{ secrets.KEYSTORE_PASSWORD }}" \
+              "${{ secrets.KEY_PASSWORD }}" \
+              "${{ secrets.KEY_ALIAS }}" > android/key.properties
+            echo "Release keystore restored from secrets."
+          else
+            echo "No KEYSTORE_BASE64 secret — building with the debug key fallback."
+          fi
       - name: Get packages, Analyze & Build Release APK
         working-directory: kism_app
         run: |
@@ -33,5 +49,5 @@ jobs:
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: kism-app-release-apk
+          name: 3am3-app-release-apk
           path: kism_app/build/app/outputs/flutter-apk/app-release.apk

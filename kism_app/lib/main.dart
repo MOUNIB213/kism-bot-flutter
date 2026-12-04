@@ -1,26 +1,32 @@
+// 3AM3 — تسيير القسم
+// Entry point. Session boot runs behind the animated splash; the app then
+// shows the login screen or the home shell. API layer untouched:
+// lib/services/api_service.dart + lib/config/api_config.dart are frozen.
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'screens/dashboard_screens.dart';
 import 'screens/login_screen.dart';
+import 'screens/splash_screen.dart';
 import 'services/api_service.dart';
+import 'theme/app_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const KismApp());
+  runApp(const ThreeAmThreeApp());
 }
 
-class KismApp extends StatefulWidget {
-  const KismApp({super.key});
+class ThreeAmThreeApp extends StatefulWidget {
+  const ThreeAmThreeApp({super.key});
 
   @override
-  State<KismApp> createState() => _KismAppState();
+  State<ThreeAmThreeApp> createState() => _ThreeAmThreeAppState();
 }
 
-class _KismAppState extends State<KismApp> {
+class _ThreeAmThreeAppState extends State<ThreeAmThreeApp> {
   final KismApiService _api = KismApiService();
   ThemeMode _themeMode = ThemeMode.dark;
-  bool _ready = false;
+  bool _booted = false;
+  bool _splashDone = false;
   bool _loggedIn = false;
 
   @override
@@ -30,16 +36,23 @@ class _KismAppState extends State<KismApp> {
   }
 
   Future<void> _boot() async {
-    await _api.loadSavedSession();
+    // Load the saved session and keep the splash visible for at least
+    // its animation length so the entrance is never cut short.
+    await Future.wait([
+      _api.loadSavedSession(),
+      Future.delayed(const Duration(milliseconds: 1900)),
+    ]);
+    if (!mounted) return;
     setState(() {
       _loggedIn = _api.token != null && _api.token!.isNotEmpty;
-      _ready = true;
+      _booted = true;
     });
   }
 
   void _toggleTheme() {
     setState(() {
-      _themeMode = _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+      _themeMode =
+          _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
     });
   }
 
@@ -50,38 +63,13 @@ class _KismAppState extends State<KismApp> {
 
   @override
   Widget build(BuildContext context) {
-    final darkTheme = ThemeData(
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: const Color(0xFF090D16),
-      cardColor: const Color(0xFF111827),
-      colorScheme: const ColorScheme.dark(
-        primary: Color(0xFF2563EB),
-        secondary: Color(0xFF10B981),
-        error: Color(0xFFEF4444),
-      ),
-      textTheme: GoogleFonts.ibmPlexSansArabicTextTheme(ThemeData.dark().textTheme),
-      useMaterial3: true,
-    );
-
-    final lightTheme = ThemeData(
-      brightness: Brightness.light,
-      scaffoldBackgroundColor: const Color(0xFFF8FAFC),
-      cardColor: Colors.white,
-      colorScheme: const ColorScheme.light(
-        primary: Color(0xFF2563EB),
-        secondary: Color(0xFF10B981),
-        error: Color(0xFFEF4444),
-      ),
-      textTheme: GoogleFonts.ibmPlexSansArabicTextTheme(ThemeData.light().textTheme),
-      useMaterial3: true,
-    );
-
+    final showSplash = !_booted || !_splashDone;
     return MaterialApp(
-      title: 'Kism App — تسيير القسم',
+      title: '3AM3 — تسيير القسم',
       debugShowCheckedModeBanner: false,
       themeMode: _themeMode,
-      theme: lightTheme,
-      darkTheme: darkTheme,
+      theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
       locale: const Locale('ar'),
       supportedLocales: const [Locale('ar')],
       localizationsDelegates: const [
@@ -89,15 +77,29 @@ class _KismAppState extends State<KismApp> {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      home: !_ready
-          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-          : _loggedIn
-              ? HomeShell(api: _api, onLogout: _logout, onToggleTheme: _toggleTheme)
-              : LoginScreen(
-                  api: _api,
-                  onAuthenticated: () => setState(() => _loggedIn = true),
-                  onToggleTheme: _toggleTheme,
-                ),
+      home: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 450),
+        child: showSplash
+            ? SplashScreen(
+                key: const ValueKey('splash'),
+                onFinished: () {
+                  if (mounted) setState(() => _splashDone = true);
+                },
+              )
+            : _loggedIn
+                ? HomeShell(
+                    key: const ValueKey('home'),
+                    api: _api,
+                    onLogout: _logout,
+                    onToggleTheme: _toggleTheme,
+                  )
+                : LoginScreen(
+                    key: const ValueKey('login'),
+                    api: _api,
+                    onAuthenticated: () => setState(() => _loggedIn = true),
+                    onToggleTheme: _toggleTheme,
+                  ),
+      ),
     );
   }
 }

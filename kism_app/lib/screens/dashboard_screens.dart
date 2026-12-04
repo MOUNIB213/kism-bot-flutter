@@ -1,7 +1,13 @@
+// 3AM3 — home shell + all role dashboards (redesigned).
+// Logic and API calls unchanged from the original: same _loadAll flow,
+// same role-based tabs, same dialogs/sheets and Arabic messages.
+// Only the visuals changed (Claymorphism design system).
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/api_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/clay_widgets.dart';
 
 class HomeShell extends StatefulWidget {
   final KismApiService api;
@@ -75,10 +81,12 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _snack(String msg, {bool error = false}) {
+    final scheme = Theme.of(context).colorScheme;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
-        backgroundColor: error ? const Color(0xFFEF4444) : const Color(0xFF10B981),
+        backgroundColor:
+            error ? scheme.error : AppTokens.success,
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -98,12 +106,15 @@ class _HomeShellState extends State<HomeShell> {
             const SizedBox(height: 12),
             TextField(
               controller: ctrl,
-              decoration: const InputDecoration(labelText: 'الاسم واللقب الحقيقي', border: OutlineInputBorder()),
+              decoration: const InputDecoration(
+                labelText: 'الاسم واللقب الحقيقي',
+              ),
             ),
           ],
         ),
         actions: [
-          FilledButton(
+          ClayButton(
+            label: 'حفظ ومتابعة',
             onPressed: () async {
               try {
                 final res = await widget.api.submitRealName(ctrl.text);
@@ -114,7 +125,6 @@ class _HomeShellState extends State<HomeShell> {
                 _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
               }
             },
-            child: const Text('حفظ ومتابعة'),
           ),
         ],
       ),
@@ -144,23 +154,33 @@ class _HomeShellState extends State<HomeShell> {
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => Padding(
-          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+          padding: EdgeInsets.fromLTRB(
+            20,
+            20,
+            20,
+            MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('رفع ومشاركة ملف في قناة التخزين', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              const SectionHeader(
+                title: 'رفع ومشاركة ملف',
+                subtitle: 'يُحفظ الملف في قناة التخزين الخاصة',
+              ),
               const SizedBox(height: 14),
               DropdownButtonFormField<String>(
-                value: subj,
-                items: _subjects.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+                initialValue: subj,
+                items: _subjects
+                    .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                    .toList(),
                 onChanged: (v) => setModalState(() => subj = v ?? subj),
-                decoration: const InputDecoration(labelText: 'المادة', border: OutlineInputBorder()),
+                decoration: const InputDecoration(labelText: 'المادة'),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: titleCtrl,
-                decoration: const InputDecoration(labelText: 'عنوان الملف', border: OutlineInputBorder()),
+                decoration: const InputDecoration(labelText: 'عنوان الملف'),
               ),
               const SizedBox(height: 12),
               OutlinedButton.icon(
@@ -174,7 +194,9 @@ class _HomeShellState extends State<HomeShell> {
                 label: Text(picked?.name ?? 'اختر ملفاً من جهازك'),
               ),
               const SizedBox(height: 16),
-              FilledButton(
+              ClayButton(
+                label: 'رفع وحفظ الملف',
+                icon: Icons.upload_file_rounded,
                 onPressed: () async {
                   if (picked == null || titleCtrl.text.trim().isEmpty) {
                     _snack('أدخل عنوان الملف واختر ملفاً أولاً.', error: true);
@@ -194,7 +216,6 @@ class _HomeShellState extends State<HomeShell> {
                     _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
                   }
                 },
-                child: const Text('رفع وحفظ الملف'),
               ),
             ],
           ),
@@ -207,44 +228,120 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     final role = _user['role'] as String? ?? 'student';
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
+    final userName = _user['real_name']?.toString().isNotEmpty == true
+        ? _user['real_name'].toString()
+        : '3AM3';
 
     final navItems = role == 'student'
         ? const [
-            NavigationDestination(icon: Icon(Icons.dashboard_rounded), label: 'الرئيسية'),
-            NavigationDestination(icon: Icon(Icons.grade_rounded), label: 'النقاط'),
-            NavigationDestination(icon: Icon(Icons.folder_rounded), label: 'الملفات'),
-            NavigationDestination(icon: Icon(Icons.chat_rounded), label: 'الأساتذة'),
+            NavigationDestination(
+              icon: Icon(Icons.dashboard_rounded),
+              label: 'الرئيسية',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.grade_rounded),
+              label: 'النقاط',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.folder_rounded),
+              label: 'الملفات',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.chat_rounded),
+              label: 'الأساتذة',
+            ),
           ]
         : role == 'teacher'
             ? const [
-                NavigationDestination(icon: Icon(Icons.book_rounded), label: 'مادتي'),
-                NavigationDestination(icon: Icon(Icons.folder_rounded), label: 'الملفات'),
-                NavigationDestination(icon: Icon(Icons.campaign_rounded), label: 'الإعلانات'),
+                NavigationDestination(
+                  icon: Icon(Icons.book_rounded),
+                  label: 'مادتي',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.folder_rounded),
+                  label: 'الملفات',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.campaign_rounded),
+                  label: 'الإعلانات',
+                ),
               ]
             : const [
-                NavigationDestination(icon: Icon(Icons.analytics_rounded), label: 'الإحصائيات'),
-                NavigationDestination(icon: Icon(Icons.people_rounded), label: 'المستخدمون'),
-                NavigationDestination(icon: Icon(Icons.cell_tower_rounded), label: 'القنوات'),
+                NavigationDestination(
+                  icon: Icon(Icons.analytics_rounded),
+                  label: 'الإحصائيات',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.people_rounded),
+                  label: 'المستخدمون',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.cell_tower_rounded),
+                  label: 'القنوات',
+                ),
               ];
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(_user['real_name']?.toString().isNotEmpty == true ? _user['real_name'].toString() : 'تطبيق القسم'),
+        title: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: scheme.outline, width: 1.5),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Image.asset(
+                'assets/icon/app_icon.png',
+                fit: BoxFit.cover,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '3AM3',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        color: scheme.primary,
+                        letterSpacing: 2,
+                      ),
+                ),
+                Text(
+                  userName,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                ),
+              ],
+            ),
+          ],
+        ),
         actions: [
           IconButton(onPressed: _loadAll, icon: const Icon(Icons.refresh_rounded)),
           IconButton(
             onPressed: widget.onToggleTheme,
-            icon: Icon(isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded),
+            icon: Icon(
+              isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+            ),
           ),
-          IconButton(onPressed: widget.onLogout, icon: const Icon(Icons.logout_rounded, color: Color(0xFFEF4444))),
+          IconButton(
+            onPressed: widget.onLogout,
+            icon: Icon(Icons.logout_rounded, color: scheme.error),
+          ),
         ],
       ),
       floatingActionButton: role != 'admin'
           ? FloatingActionButton.extended(
               onPressed: _openUploadSheet,
-              backgroundColor: const Color(0xFF2563EB),
               icon: const Icon(Icons.upload_file_rounded, color: Colors.white),
-              label: const Text('رفع ملف', style: TextStyle(color: Colors.white)),
+              label: const Text(
+                'رفع ملف',
+                style: TextStyle(color: Colors.white),
+              ),
             )
           : null,
       bottomNavigationBar: NavigationBar(
@@ -281,54 +378,131 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
+  /// Hero welcome card with the clay gradient.
+  Widget _heroCard({required String title, required List<Widget> actions}) {
+    return Entrance(
+      index: 0,
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: AppTokens.heroGradient,
+          borderRadius: BorderRadius.circular(AppTokens.radiusCard),
+          boxShadow: [
+            BoxShadow(
+              color: AppTokens.primary.withValues(alpha: 0.35),
+              blurRadius: 24,
+              offset: const Offset(0, 10),
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    color: Colors.white,
+                  ),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: actions,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _heroAction({
+    required IconData icon,
+    required String label,
+    required VoidCallback onPressed,
+  }) {
+    return FilledButton.tonalIcon(
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(
+        backgroundColor: Colors.white.withValues(alpha: 0.22),
+        foregroundColor: Colors.white,
+        minimumSize: const Size(44, 46),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusField),
+        ),
+      ),
+      icon: Icon(icon, size: 18),
+      label: Text(label),
+    );
+  }
+
   // --- Student Views ---
   Widget _buildStudentOverview() {
     return ListView(
       key: const ValueKey('stu_overview'),
       padding: const EdgeInsets.all(16),
       children: [
-        Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('مرحباً ${_user['real_name'] ?? ''}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.tonalIcon(
-                      onPressed: () => _openChannel('public_class'),
-                      icon: const Icon(Icons.campaign_rounded, size: 18),
-                      label: const Text('القناة العامة للقسم'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => _openChannel('combined'),
-                      icon: const Icon(Icons.groups_rounded, size: 18),
-                      label: const Text('قناة الأساتذة والتلاميذ'),
-                    ),
-                  ],
-                ),
-              ],
+        _heroCard(
+          title: 'مرحباً ${_user['real_name'] ?? ''}',
+          actions: [
+            _heroAction(
+              icon: Icons.campaign_rounded,
+              label: 'القناة العامة للقسم',
+              onPressed: () => _openChannel('public_class'),
             ),
-          ),
+            _heroAction(
+              icon: Icons.groups_rounded,
+              label: 'قناة الأساتذة والتلاميذ',
+              onPressed: () => _openChannel('combined'),
+            ),
+          ],
         ),
-        const SizedBox(height: 16),
-        const Text('آخر الإعلانات', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
+        const SizedBox(height: 20),
+        const SectionHeader(
+          title: 'آخر الإعلانات',
+          subtitle: 'كل جديد القسم يصلك هنا',
+        ),
+        const SizedBox(height: 10),
         if (_announcements.isEmpty)
-          const Card(child: Padding(padding: EdgeInsets.all(20), child: Text('لا توجد إعلانات حالياً.'))),
-        ..._announcements.map((a) => Card(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-              child: ListTile(
-                title: Text(a['title']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text('${a['body'] ?? ''}\n— ${a['author_name'] ?? ''}'),
-                isThreeLine: true,
+          const EmptyState(
+            icon: Icons.campaign_outlined,
+            title: 'لا توجد إعلانات حالياً.',
+          ),
+        ..._announcements.asMap().entries.map((entry) {
+          final a = entry.value;
+          return Entrance(
+            index: entry.key + 1,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: ClayCard(
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Container(
+                    width: 46,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .primary
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(
+                      Icons.campaign_rounded,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                  title: Text(
+                    a['title']?.toString() ?? '',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: Text('${a['body'] ?? ''}\n— ${a['author_name'] ?? ''}'),
+                  isThreeLine: true,
+                ),
               ),
-            )),
+            ),
+          );
+        }),
       ],
     );
   }
@@ -338,7 +512,12 @@ class _HomeShellState extends State<HomeShell> {
       return ListView(
         key: const ValueKey('stu_grades_empty'),
         padding: const EdgeInsets.all(24),
-        children: const [Center(child: Text('لم يتم رفع أي نقاط لك بعد.'))],
+        children: const [
+          EmptyState(
+            icon: Icons.grade_outlined,
+            title: 'لم يتم رفع أي نقاط لك بعد.',
+          ),
+        ],
       );
     }
     return ListView.builder(
@@ -350,41 +529,84 @@ class _HomeShellState extends State<HomeShell> {
         final score = (g['score'] as num).toDouble();
         final maxScore = (g['max_score'] as num? ?? 20).toDouble();
         final ratio = score / (maxScore == 0 ? 20 : maxScore);
-        final color = ratio >= 0.7 ? const Color(0xFF10B981) : (ratio >= 0.5 ? const Color(0xFF2563EB) : const Color(0xFFEF4444));
-        return Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          margin: const EdgeInsets.only(bottom: 12),
+        final color = AppTokens.scoreColor(
+          ratio,
+          Theme.of(context).brightness,
+        );
+        return Entrance(
+          index: i,
           child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(g['subject'].toString(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                    Chip(label: Text('$score / $maxScore', style: TextStyle(color: color, fontWeight: FontWeight.bold))),
-                  ],
-                ),
-                Text(g['exam_title'].toString(), style: const TextStyle(color: Colors.grey)),
-                const SizedBox(height: 10),
-                LinearProgressIndicator(value: ratio.clamp(0.0, 1.0), color: color, minHeight: 6, borderRadius: BorderRadius.circular(8)),
-                if ((g['correction_file_id'] as String? ?? '').isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  FilledButton.tonalIcon(
-                    onPressed: () async {
-                      try {
-                        await widget.api.sendCorrectionToTelegram(g['id'] as int);
-                        _snack('تم إرسال التصحيح النموذجي إلى حسابك في البوت!');
-                      } catch (e) {
-                        _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
-                      }
-                    },
-                    icon: const Icon(Icons.download_rounded, size: 18),
-                    label: const Text('إرسال التصحيح النموذجي (PDF) في الخاص'),
+            padding: const EdgeInsets.only(bottom: 12),
+            child: ClayCard(
+              child: Row(
+                children: [
+                  ScoreRing(score: score, maxScore: maxScore),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              g['subject'].toString(),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
+                            ),
+                            StatusChip(
+                              label: '$score / $maxScore',
+                              color: color,
+                            ),
+                          ],
+                        ),
+                        Text(
+                          g['exam_title'].toString(),
+                          style: TextStyle(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: LinearProgressIndicator(
+                            value: ratio.clamp(0.0, 1.0),
+                            color: color,
+                            minHeight: 7,
+                          ),
+                        ),
+                        if ((g['correction_file_id'] as String? ?? '')
+                            .isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          ClayMiniButton(
+                            label: 'إرسال التصحيح النموذجي (PDF) في الخاص',
+                            icon: Icons.download_rounded,
+                            onPressed: () async {
+                              try {
+                                await widget.api.sendCorrectionToTelegram(
+                                  g['id'] as int,
+                                );
+                                _snack(
+                                  'تم إرسال التصحيح النموذجي إلى حسابك في البوت!',
+                                );
+                              } catch (e) {
+                                _snack(
+                                  e.toString().replaceFirst('Exception: ', ''),
+                                  error: true,
+                                );
+                              }
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 ],
-              ],
+              ),
             ),
           ),
         );
@@ -394,7 +616,9 @@ class _HomeShellState extends State<HomeShell> {
 
   Widget _buildFilesHub() {
     final filters = ['الكل', ..._subjects];
-    final items = _selectedSubject == 'الكل' ? _files : _files.where((f) => f['subject'] == _selectedSubject).toList();
+    final items = _selectedSubject == 'الكل'
+        ? _files
+        : _files.where((f) => f['subject'] == _selectedSubject).toList();
     return ListView(
       key: const ValueKey('files_hub'),
       padding: const EdgeInsets.all(16),
@@ -403,46 +627,87 @@ class _HomeShellState extends State<HomeShell> {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: filters
-                .map((s) => Padding(
-                      padding: const EdgeInsets.only(left: 8),
-                      child: ChoiceChip(
-                        label: Text(s),
-                        selected: _selectedSubject == s,
-                        onSelected: (_) => setState(() => _selectedSubject = s),
-                      ),
-                    ))
+                .map(
+                  (s) => Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: ChoiceChip(
+                      label: Text(s),
+                      selected: _selectedSubject == s,
+                      onSelected: (_) => setState(() => _selectedSubject = s),
+                    ),
+                  ),
+                )
                 .toList(),
           ),
         ),
         const SizedBox(height: 12),
         if (items.isEmpty)
-          const Card(child: Padding(padding: EdgeInsets.all(20), child: Text('لا توجد ملفات لهذه المادة حالياً.'))),
-        ...items.map((f) => Card(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-              child: ListTile(
-                leading: const CircleAvatar(child: Icon(Icons.description_rounded)),
-                title: Text(f['title'].toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text('${f['subject']} • ${f['uploader_name'] ?? ''}'),
-                trailing: IconButton(
-                  icon: const Icon(Icons.send_to_mobile_rounded, color: Color(0xFF2563EB)),
-                  onPressed: () async {
-                    try {
-                      await widget.api.sendFileToTelegram(f['id'] as int);
-                      _snack('تم إرسال الملف إلى محادثتك في البوت!');
-                    } catch (e) {
-                      _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
-                    }
-                  },
+          const EmptyState(
+            icon: Icons.folder_outlined,
+            title: 'لا توجد ملفات لهذه المادة حالياً.',
+          ),
+        ...items.asMap().entries.map((entry) {
+          final f = entry.value;
+          return Entrance(
+            index: entry.key,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: ClayCard(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: AvatarBubble(
+                    name: f['title'].toString(),
+                    size: 46,
+                  ),
+                  title: Text(
+                    f['title'].toString(),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: Text(
+                    '${f['subject']} • ${f['uploader_name'] ?? ''}',
+                  ),
+                  trailing: IconButton(
+                    icon: Icon(
+                      Icons.send_to_mobile_rounded,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    tooltip: 'إرسال إلى تلغرام',
+                    onPressed: () async {
+                      try {
+                        await widget.api.sendFileToTelegram(f['id'] as int);
+                        _snack('تم إرسال الملف إلى محادثتك في البوت!');
+                      } catch (e) {
+                        _snack(
+                          e.toString().replaceFirst('Exception: ', ''),
+                          error: true,
+                        );
+                      }
+                    },
+                  ),
                 ),
               ),
-            )),
+            ),
+          );
+        }),
       ],
     );
   }
 
   Widget _buildTeachersList() {
     if (_teachers.isEmpty) {
-      return ListView(padding: const EdgeInsets.all(24), children: const [Center(child: Text('لا يوجد أساتذة مسجلون حالياً.'))]);
+      return ListView(
+        padding: const EdgeInsets.all(24),
+        children: const [
+          EmptyState(
+            icon: Icons.school_outlined,
+            title: 'لا يوجد أساتذة مسجلون حالياً.',
+          ),
+        ],
+      );
     }
     return ListView.builder(
       key: const ValueKey('teachers_list'),
@@ -450,15 +715,29 @@ class _HomeShellState extends State<HomeShell> {
       itemCount: _teachers.length,
       itemBuilder: (ctx, i) {
         final t = _teachers[i] as Map<String, dynamic>;
-        return Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-          child: ListTile(
-            leading: const CircleAvatar(child: Icon(Icons.school_rounded)),
-            title: Text(t['real_name']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
-            subtitle: Text('مادة: ${t['subject'] ?? '-'}'),
-            trailing: FilledButton(
-              onPressed: () => _openTeacherMessageDialog(t),
-              child: const Text('محادثة'),
+        return Entrance(
+          index: i,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: ClayCard(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: AvatarBubble(
+                  name: t['real_name']?.toString() ?? '',
+                ),
+                title: Text(
+                  t['real_name']?.toString() ?? '',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: Text('مادة: ${t['subject'] ?? '-'}'),
+                trailing: ClayMiniButton(
+                  label: 'محادثة',
+                  icon: Icons.chat_bubble_outline_rounded,
+                  onPressed: () => _openTeacherMessageDialog(t),
+                ),
+              ),
             ),
           ),
         );
@@ -476,25 +755,33 @@ class _HomeShellState extends State<HomeShell> {
         content: TextField(
           controller: msgCtrl,
           maxLines: 3,
-          decoration: const InputDecoration(labelText: 'اكتب رسالتك في الخاص', border: OutlineInputBorder()),
+          decoration: const InputDecoration(
+            labelText: 'اكتب رسالتك في الخاص',
+          ),
         ),
         actions: [
           if (username.isNotEmpty)
             TextButton(
-              onPressed: () => launchUrl(Uri.parse('https://t.me/$username'), mode: LaunchMode.externalApplication),
+              onPressed: () => launchUrl(
+                Uri.parse('https://t.me/$username'),
+                mode: LaunchMode.externalApplication,
+              ),
               child: const Text('فتح في تلغرام'),
             ),
-          FilledButton(
+          ClayButton(
+            label: 'إرسال عبر البوت',
             onPressed: () async {
               try {
-                await widget.api.messageTeacher(teacher['telegram_id'] as int, msgCtrl.text.trim());
+                await widget.api.messageTeacher(
+                  teacher['telegram_id'] as int,
+                  msgCtrl.text.trim(),
+                );
                 if (ctx.mounted) Navigator.pop(ctx);
                 _snack('تم إرسال رسالتك للأستاذ في الخاص!');
               } catch (e) {
                 _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
               }
             },
-            child: const Text('إرسال عبر البوت'),
           ),
         ],
       ),
@@ -505,7 +792,8 @@ class _HomeShellState extends State<HomeShell> {
   Widget _buildTeacherWorkspace() {
     final examCtrl = TextEditingController();
     final scoreCtrl = TextEditingController();
-    int? selectedStudentId = _students.isNotEmpty ? _students.first['telegram_id'] as int : null;
+    int? selectedStudentId =
+        _students.isNotEmpty ? _students.first['telegram_id'] as int : null;
     PlatformFile? corrFile;
 
     return StatefulBuilder(
@@ -513,54 +801,67 @@ class _HomeShellState extends State<HomeShell> {
         key: const ValueKey('teacher_ws'),
         padding: const EdgeInsets.all(16),
         children: [
-          Card(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('مادة: ${_user['subject'] ?? 'غير محددة'}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      FilledButton.tonal(onPressed: () => _openChannel('teachers_only'), child: const Text('قناة الأساتذة الخاصة')),
-                      FilledButton.tonal(onPressed: () => _openChannel('combined'), child: const Text('القناة المشتركة')),
-                    ],
-                  ),
-                ],
+          _heroCard(
+            title: 'مادة: ${_user['subject'] ?? 'غير محددة'}',
+            actions: [
+              _heroAction(
+                icon: Icons.groups_rounded,
+                label: 'قناة الأساتذة الخاصة',
+                onPressed: () => _openChannel('teachers_only'),
               ),
-            ),
+              _heroAction(
+                icon: Icons.campaign_rounded,
+                label: 'القناة المشتركة',
+                onPressed: () => _openChannel('combined'),
+              ),
+            ],
           ),
           const SizedBox(height: 14),
-          Card(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-            child: Padding(
-              padding: const EdgeInsets.all(18),
+          Entrance(
+            index: 1,
+            child: ClayCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text('رفع نقطة وتصحيح نموذجي لتلميذ', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  const SectionHeader(
+                    title: 'رفع نقطة وتصحيح نموذجي لتلميذ',
+                  ),
                   const SizedBox(height: 12),
                   if (_students.isEmpty)
                     const Text('لا يوجد تلاميذ مسجلون في قاعدة البيانات بعد.')
                   else ...[
                     DropdownButtonFormField<int>(
-                      value: selectedStudentId,
+                      initialValue: selectedStudentId,
                       items: _students
-                          .map((s) => DropdownMenuItem<int>(
-                                value: s['telegram_id'] as int,
-                                child: Text(s['real_name']?.toString().isNotEmpty == true ? s['real_name'].toString() : '${s['telegram_id']}'),
-                              ))
+                          .map(
+                            (s) => DropdownMenuItem<int>(
+                              value: s['telegram_id'] as int,
+                              child: Text(
+                                s['real_name']?.toString().isNotEmpty == true
+                                    ? s['real_name'].toString()
+                                    : '${s['telegram_id']}',
+                              ),
+                            ),
+                          )
                           .toList(),
                       onChanged: (v) => setLocal(() => selectedStudentId = v),
-                      decoration: const InputDecoration(labelText: 'التلميذ', border: OutlineInputBorder()),
+                      decoration: const InputDecoration(labelText: 'التلميذ'),
                     ),
                     const SizedBox(height: 10),
-                    TextField(controller: examCtrl, decoration: const InputDecoration(labelText: 'عنوان الفرض / الاختبار', border: OutlineInputBorder())),
+                    TextField(
+                      controller: examCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'عنوان الفرض / الاختبار',
+                      ),
+                    ),
                     const SizedBox(height: 10),
-                    TextField(controller: scoreCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'النقطة /20', border: OutlineInputBorder())),
+                    TextField(
+                      controller: scoreCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'النقطة /20',
+                      ),
+                    ),
                     const SizedBox(height: 10),
                     OutlinedButton.icon(
                       onPressed: () async {
@@ -568,14 +869,21 @@ class _HomeShellState extends State<HomeShell> {
                         if (file != null) setLocal(() => corrFile = file);
                       },
                       icon: const Icon(Icons.picture_as_pdf_rounded),
-                      label: Text(corrFile?.name ?? 'إرفاق التصحيح النموذجي (اختياري)'),
+                      label: Text(
+                        corrFile?.name ?? 'إرفاق التصحيح النموذجي (اختياري)',
+                      ),
                     ),
                     const SizedBox(height: 12),
-                    FilledButton(
-                      style: FilledButton.styleFrom(backgroundColor: const Color(0xFF10B981)),
+                    ClayButton.success(
+                      label: 'حفظ وإرسال للتلميذ',
+                      icon: Icons.send_rounded,
                       onPressed: () async {
-                        final score = double.tryParse(scoreCtrl.text.replaceAll(',', '.'));
-                        if (selectedStudentId == null || examCtrl.text.trim().isEmpty || score == null) {
+                        final score = double.tryParse(
+                          scoreCtrl.text.replaceAll(',', '.'),
+                        );
+                        if (selectedStudentId == null ||
+                            examCtrl.text.trim().isEmpty ||
+                            score == null) {
                           _snack('أكمل بيانات النقطة بشكل صحيح.', error: true);
                           return;
                         }
@@ -589,10 +897,12 @@ class _HomeShellState extends State<HomeShell> {
                           _snack('تم رفع النقطة وإشعار التلميذ عبر البوت!');
                           _loadAll();
                         } catch (e) {
-                          _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
+                          _snack(
+                            e.toString().replaceFirst('Exception: ', ''),
+                            error: true,
+                          );
                         }
                       },
-                      child: const Text('حفظ وإرسال للتلميذ'),
                     ),
                   ],
                 ],
@@ -615,19 +925,24 @@ class _HomeShellState extends State<HomeShell> {
         key: const ValueKey('teacher_ann'),
         padding: const EdgeInsets.all(16),
         children: [
-          Card(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-            child: Padding(
-              padding: const EdgeInsets.all(18),
+          Entrance(
+            index: 0,
+            child: ClayCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text('نشر إعلان عبر البوت', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  const SectionHeader(title: 'نشر إعلان عبر البوت'),
                   const SizedBox(height: 12),
                   SegmentedButton<String>(
                     segments: const [
-                      ButtonSegment(value: 'all', label: Text('جميع التلاميذ')),
-                      ButtonSegment(value: 'specific', label: Text('تلاميذ محددين')),
+                      ButtonSegment(
+                        value: 'all',
+                        label: Text('جميع التلاميذ'),
+                      ),
+                      ButtonSegment(
+                        value: 'specific',
+                        label: Text('تلاميذ محددين'),
+                      ),
                     ],
                     selected: {mode},
                     onSelectionChanged: (s) => setLocal(() => mode = s.first),
@@ -641,21 +956,45 @@ class _HomeShellState extends State<HomeShell> {
                         final id = s['telegram_id'] as int;
                         final sel = selectedIds.contains(id);
                         return FilterChip(
-                          label: Text(s['real_name']?.toString().isNotEmpty == true ? s['real_name'].toString() : '$id'),
+                          label: Text(
+                            s['real_name']?.toString().isNotEmpty == true
+                                ? s['real_name'].toString()
+                                : '$id',
+                          ),
                           selected: sel,
-                          onSelected: (v) => setLocal(() => v ? selectedIds.add(id) : selectedIds.remove(id)),
+                          onSelected: (v) => setLocal(
+                            () => v
+                                ? selectedIds.add(id)
+                                : selectedIds.remove(id),
+                          ),
                         );
                       }).toList(),
                     ),
                   ],
                   const SizedBox(height: 12),
-                  TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'عنوان الإعلان', border: OutlineInputBorder())),
+                  TextField(
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'عنوان الإعلان',
+                    ),
+                  ),
                   const SizedBox(height: 10),
-                  TextField(controller: bodyCtrl, maxLines: 4, decoration: const InputDecoration(labelText: 'نص الإعلان', border: OutlineInputBorder())),
+                  TextField(
+                    controller: bodyCtrl,
+                    maxLines: 4,
+                    decoration: const InputDecoration(
+                      labelText: 'نص الإعلان',
+                    ),
+                  ),
                   const SizedBox(height: 14),
-                  FilledButton(
+                  ClayButton(
+                    label: 'إرسال الإعلان الآن',
+                    icon: Icons.campaign_rounded,
                     onPressed: () async {
-                      if (titleCtrl.text.trim().isEmpty || bodyCtrl.text.trim().isEmpty) return;
+                      if (titleCtrl.text.trim().isEmpty ||
+                          bodyCtrl.text.trim().isEmpty) {
+                        return;
+                      }
                       if (mode == 'specific' && selectedIds.isEmpty) {
                         _snack('اختر تلميذاً واحداً على الأقل.', error: true);
                         return;
@@ -670,10 +1009,12 @@ class _HomeShellState extends State<HomeShell> {
                         _snack('تم إرسال الإعلان إلى $sent تلميذ!');
                         _loadAll();
                       } catch (e) {
-                        _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
+                        _snack(
+                          e.toString().replaceFirst('Exception: ', ''),
+                          error: true,
+                        );
                       }
                     },
-                    child: const Text('إرسال الإعلان الآن'),
                   ),
                 ],
               ),
@@ -686,6 +1027,8 @@ class _HomeShellState extends State<HomeShell> {
 
   // --- Admin Views ---
   Widget _buildAdminOverview() {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = scheme.brightness == Brightness.dark;
     return GridView.count(
       key: const ValueKey('admin_overview'),
       padding: const EdgeInsets.all(16),
@@ -693,26 +1036,63 @@ class _HomeShellState extends State<HomeShell> {
       mainAxisSpacing: 12,
       crossAxisSpacing: 12,
       children: [
-        _kpiCard('التلاميذ', '${_adminStats['students'] ?? 0}', Icons.school_rounded, const Color(0xFF2563EB)),
-        _kpiCard('الأساتذة', '${_adminStats['teachers'] ?? 0}', Icons.person_pin_rounded, const Color(0xFF10B981)),
-        _kpiCard('الملفات', '${_adminStats['files'] ?? 0}', Icons.folder_rounded, const Color(0xFFF59E0B)),
-        _kpiCard('النقاط المرفوعة', '${_adminStats['grades'] ?? 0}', Icons.grade_rounded, const Color(0xFFEF4444)),
+        _kpiCard(
+          'التلاميذ',
+          '${_adminStats['students'] ?? 0}',
+          Icons.school_rounded,
+          AppTokens.primary,
+        ),
+        _kpiCard(
+          'الأساتذة',
+          '${_adminStats['teachers'] ?? 0}',
+          Icons.person_pin_rounded,
+          isDark ? AppTokens.darkSuccess : AppTokens.success,
+        ),
+        _kpiCard(
+          'الملفات',
+          '${_adminStats['files'] ?? 0}',
+          Icons.folder_rounded,
+          AppTokens.warning,
+        ),
+        _kpiCard(
+          'النقاط المرفوعة',
+          '${_adminStats['grades'] ?? 0}',
+          Icons.grade_rounded,
+          scheme.error,
+        ),
       ],
     );
   }
 
   Widget _kpiCard(String label, String value, IconData icon, Color color) {
-    return Card(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-      child: Padding(
-        padding: const EdgeInsets.all(18),
+    return Entrance(
+      index: 0,
+      child: ClayCard(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 32, color: color),
+            Container(
+              width: 54,
+              height: 54,
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Icon(icon, size: 28, color: color),
+            ),
             const SizedBox(height: 10),
-            Text(value, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
-            Text(label, style: const TextStyle(color: Colors.grey)),
+            Text(
+              value,
+              style: Theme.of(context).textTheme.displaySmall?.copyWith(
+                    color: color,
+                  ),
+            ),
+            Text(
+              label,
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
           ],
         ),
       ),
@@ -728,35 +1108,78 @@ class _HomeShellState extends State<HomeShell> {
         final u = _adminUsers[i] as Map<String, dynamic>;
         final isBanned = (u['is_banned'] as num? ?? 0) == 1;
         final isTeacher = u['role'] == 'teacher';
-        return Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-          child: ListTile(
-            title: Text(u['real_name']?.toString().isNotEmpty == true ? u['real_name'].toString() : '${u['telegram_id']}'),
-            subtitle: Text('${u['role']} ${u['subject'] ?? ''} • @${u['username'] ?? ''}'),
-            trailing: Wrap(
-              spacing: 4,
-              children: [
-                if (u['role'] != 'admin')
-                  IconButton(
-                    icon: Icon(isTeacher ? Icons.school_outlined : Icons.workspace_premium_rounded, color: const Color(0xFF2563EB)),
-                    onPressed: () async {
-                      await widget.api.updateUserRole(
-                        u['telegram_id'] as int,
-                        isTeacher ? 'student' : 'teacher',
-                        isTeacher ? '' : (_subjects.isNotEmpty ? _subjects.first : 'الرياضيات'),
-                      );
-                      _loadAll();
-                    },
-                  ),
-                if (u['role'] != 'admin')
-                  IconButton(
-                    icon: Icon(isBanned ? Icons.check_circle_rounded : Icons.block_rounded, color: isBanned ? const Color(0xFF10B981) : const Color(0xFFEF4444)),
-                    onPressed: () async {
-                      await widget.api.toggleUserBan(u['telegram_id'] as int);
-                      _loadAll();
-                    },
-                  ),
-              ],
+        final scheme = Theme.of(context).colorScheme;
+        return Entrance(
+          index: i,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: ClayCard(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: AvatarBubble(
+                  name: u['real_name']?.toString().isNotEmpty == true
+                      ? u['real_name'].toString()
+                      : '${u['telegram_id']}',
+                ),
+                title: Text(
+                  u['real_name']?.toString().isNotEmpty == true
+                      ? u['real_name'].toString()
+                      : '${u['telegram_id']}',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                subtitle: Text(
+                  '${u['role']} ${u['subject'] ?? ''} • @${u['username'] ?? ''}',
+                ),
+                trailing: Wrap(
+                  spacing: 4,
+                  children: [
+                    if (u['role'] != 'admin')
+                      IconButton(
+                        icon: Icon(
+                          isTeacher
+                              ? Icons.school_outlined
+                              : Icons.workspace_premium_rounded,
+                          color: scheme.primary,
+                        ),
+                        tooltip: isTeacher
+                            ? 'تحويل إلى تلميذ'
+                            : 'تحويل إلى أستاذ',
+                        onPressed: () async {
+                          await widget.api.updateUserRole(
+                            u['telegram_id'] as int,
+                            isTeacher ? 'student' : 'teacher',
+                            isTeacher
+                                ? ''
+                                : (_subjects.isNotEmpty
+                                    ? _subjects.first
+                                    : 'الرياضيات'),
+                          );
+                          _loadAll();
+                        },
+                      ),
+                    if (u['role'] != 'admin')
+                      IconButton(
+                        icon: Icon(
+                          isBanned
+                              ? Icons.check_circle_rounded
+                              : Icons.block_rounded,
+                          color: isBanned
+                              ? AppTokens.success
+                              : scheme.error,
+                        ),
+                        tooltip: isBanned ? 'رفع الحظر' : 'حظر',
+                        onPressed: () async {
+                          await widget.api.toggleUserBan(
+                            u['telegram_id'] as int,
+                          );
+                          _loadAll();
+                        },
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
         );
@@ -770,36 +1193,59 @@ class _HomeShellState extends State<HomeShell> {
       padding: const EdgeInsets.all(16),
       children: _channels.entries.map((entry) {
         final ch = Map<String, dynamic>.from(entry.value as Map);
-        final idCtrl = TextEditingController(text: ch['chat_id']?.toString() ?? '');
-        final linkCtrl = TextEditingController(text: ch['invite_link']?.toString() ?? '');
-        return Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          margin: const EdgeInsets.only(bottom: 12),
+        final idCtrl =
+            TextEditingController(text: ch['chat_id']?.toString() ?? '');
+        final linkCtrl = TextEditingController(
+          text: ch['invite_link']?.toString() ?? '',
+        );
+        return Entrance(
+          index: 0,
           child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(ch['title']?.toString() ?? entry.key, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                const SizedBox(height: 10),
-                TextField(controller: idCtrl, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'Chat ID', border: OutlineInputBorder())),
-                const SizedBox(height: 8),
-                TextField(controller: linkCtrl, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'رابط الدعوة', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
-                FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFF10B981)),
-                  onPressed: () async {
-                    try {
-                      await widget.api.updateChannel(entry.key, idCtrl.text, linkCtrl.text);
-                      _snack('تم حفظ إعدادات القناة!');
-                      _loadAll();
-                    } catch (e) {
-                      _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
-                    }
-                  },
-                  child: const Text('حفظ القناة'),
-                ),
-              ],
+            padding: const EdgeInsets.only(bottom: 12),
+            child: ClayCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SectionHeader(
+                    title: ch['title']?.toString() ?? entry.key,
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: idCtrl,
+                    textDirection: TextDirection.ltr,
+                    decoration: const InputDecoration(labelText: 'Chat ID'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: linkCtrl,
+                    textDirection: TextDirection.ltr,
+                    decoration: const InputDecoration(
+                      labelText: 'رابط الدعوة',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  ClayButton.success(
+                    label: 'حفظ القناة',
+                    icon: Icons.save_rounded,
+                    onPressed: () async {
+                      try {
+                        await widget.api.updateChannel(
+                          entry.key,
+                          idCtrl.text,
+                          linkCtrl.text,
+                        );
+                        _snack('تم حفظ إعدادات القناة!');
+                        _loadAll();
+                      } catch (e) {
+                        _snack(
+                          e.toString().replaceFirst('Exception: ', ''),
+                          error: true,
+                        );
+                      }
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
         );

@@ -1,7 +1,7 @@
 name: kism_app
-description: تطبيق فلاتر عصري لتسيير القسم متصل مباشرة بقاعدة البيانات المحلية لبوت Kism Bot
+description: 3AM3 — تطبيق تسيير القسم (إعادة تصميم v2.0 بنظام Claymorphism)
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -25,3 +25,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/icon/app_icon.png
