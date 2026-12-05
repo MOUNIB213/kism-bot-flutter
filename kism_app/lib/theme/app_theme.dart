@@ -1,180 +1,202 @@
-// 3AM3 — Claymorphism design system (UI/UX Pro Max).
+// 3AM3 — «3AM3 Classroom» design system (v3.0).
 //
-// Style: Claymorphism (styles.csv #9, rtl_level: full)
-// Palette: "Educational App" (colors.csv #9) — playful indigo + energetic orange.
-// Fonts: Baloo Bhaijaan 2 (headings — the Arabic Baloo 2, google-fonts.csv)
-//        + Cairo (body — clean modern Arabic sans, google-fonts.csv).
-//        The skill's Latin pairing (Baloo 2 + Comic Neue) has no Arabic glyphs,
-//        so it was replaced with its Arabic equivalents from the same catalog.
-// Dark mode: derived from the same hues (the skill lists "no dark modes" as an
-// anti-pattern, but the app keeps light/dark switching per product requirement).
+// Palette: alabaster ground #FBF9F9, berry crimson primary #780026,
+// deep teal secondary #006A63. Replaces Claymorphism entirely — no
+// indigo #4F46E5 / orange remains anywhere in the app.
+// Fonts: Almarai (headings/labels), Tajawal (body), JetBrains Mono
+// (grades /20, counts, Chat IDs — Latin numerals always).
+// Shapes: cards radius 12, buttons/fields radius 8, chips full pill.
+// Motion: 120ms state changes, 220ms surface transitions
+// (cubic-bezier(0.2, 0, 0, 1)). Page margin 16px, 8px rhythm.
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-/// Design tokens for 3AM3. All colors come from the UI/UX Pro Max
-/// "Educational App" palette (colors.csv row 9) or its dark derivation.
+/// Design tokens for 3AM3 Classroom. Colors copied verbatim from
+/// `3am3_design_system_2_ea86.md` (Light + Dark).
 abstract final class AppTokens {
-  // --- Light palette (verbatim from the skill) ---
-  static const Color primary = Color(0xFF4F46E5);
-  static const Color primarySoft = Color(0xFF6366F1);
-  static const Color secondary = Color(0xFF818CF8);
-  static const Color accent = Color(0xFFEA580C);
-  static const Color accentSoft = Color(0xFFFB923C);
-  static const Color background = Color(0xFFEEF2FF);
-  static const Color foreground = Color(0xFF1E1B4B);
-  static const Color card = Color(0xFFFFFFFF);
-  static const Color muted = Color(0xFFEBEEF8);
-  static const Color mutedForeground = Color(0xFF475569);
-  static const Color border = Color(0xFFC7D2FE);
-  static const Color destructive = Color(0xFFDC2626);
-  static const Color success = Color(0xFF10B981);
-  static const Color warning = Color(0xFFF59E0B);
+  // --- Light palette ---
+  static const Color primary = Color(0xFF780026);
+  static const Color primaryContainer = Color(0xFF9F1239);
+  static const Color secondary = Color(0xFF006A63);
+  static const Color secondaryContainer = Color(0xFF99EFE5);
+  static const Color tertiary = Color(0xFF004231);
+  static const Color background = Color(0xFFFBF9F9);
+  static const Color surface = Color(0xFFFBF9F9);
+  static const Color surfaceLowest = Color(0xFFFFFFFF);
+  static const Color surfaceLow = Color(0xFFF5F3F3);
+  static const Color surfaceContainer = Color(0xFFEFEDED);
+  static const Color surfaceHigh = Color(0xFFE9E8E8);
+  static const Color surfaceHighest = Color(0xFFE4E2E2);
+  static const Color onSurface = Color(0xFF1B1C1C);
+  static const Color surfaceVariant = Color(0xFFFDDADC);
+  static const Color onSurfaceVariant = Color(0xFF594143);
+  static const Color outline = Color(0xFF8C7072);
+  static const Color outlineVariant = Color(0xFFE0BEC1);
+  static const Color error = Color(0xFFBA1A1A);
+  static const Color success = Color(0xFF006A63);
+  static const Color warning = Color(0xFF8C4A03);
 
-  // --- Dark palette (same hues, derived) ---
-  static const Color darkBackground = Color(0xFF12102B);
-  static const Color darkSurface = Color(0xFF1C1940);
-  static const Color darkCard = Color(0xFF221E4E);
-  static const Color darkForeground = Color(0xFFEEF2FF);
-  static const Color darkMuted = Color(0xFF262154);
-  static const Color darkMutedForeground = Color(0xFFA5B4FC);
-  static const Color darkBorder = Color(0xFF3730A3);
-  static const Color darkPrimary = Color(0xFF818CF8);
-  static const Color darkAccent = Color(0xFFFB923C);
-  static const Color darkSuccess = Color(0xFF34D399);
-  static const Color darkDestructive = Color(0xFFF87171);
-  static const Color darkWarning = Color(0xFFFBBF24);
+  // --- Dark palette ---
+  static const Color darkPrimary = Color(0xFFFFB2BA);
+  static const Color darkPrimaryContainer = Color(0xFF9F1239);
+  static const Color darkSecondary = Color(0xFF80D5CB);
+  static const Color darkSecondaryContainer = Color(0xFF007068);
+  static const Color darkTertiary = Color(0xFF8BD5B8);
+  static const Color darkBackground = Color(0xFF131314);
+  static const Color darkSurface = Color(0xFF131314);
+  static const Color darkSurfaceLowest = Color(0xFF0D0E0F);
+  static const Color darkSurfaceLow = Color(0xFF1B1C1C);
+  static const Color darkSurfaceContainer = Color(0xFF1F2020);
+  static const Color darkSurfaceHigh = Color(0xFF292A2A);
+  static const Color darkSurfaceHighest = Color(0xFF343535);
+  static const Color darkOnSurface = Color(0xFFE4E2E2);
+  static const Color darkSurfaceVariant = Color(0xFF594143);
+  static const Color darkOnSurfaceVariant = Color(0xFFE0BEC1);
+  static const Color darkOutline = Color(0xFFA8898C);
+  static const Color darkOutlineVariant = Color(0xFF594143);
+  static const Color darkError = Color(0xFFFFB4AB);
+  static const Color darkSuccess = Color(0xFF80D5CB);
+  static const Color darkWarning = Color(0xFFFFB59E);
 
-  // --- Radii (Claymorphism: 16-24px, nested) ---
-  static const double radiusOuter = 28;
-  static const double radiusCard = 24;
-  static const double radiusButton = 20;
-  static const double radiusField = 16;
+  // --- Radii ---
+  static const double radiusCard = 12;
+  static const double radiusButton = 8;
+  static const double radiusField = 8;
   static const double radiusChip = 999;
-  static const double radiusSheet = 28;
+  static const double radiusSmall = 4;
 
-  // --- Clay shadows ---
-  static List<BoxShadow> clayShadow(ColorScheme scheme) {
+  // --- Spacing (8px rhythm, 16px page margin) ---
+  static const double pageMargin = 16;
+  static const double gapXs = 4;
+  static const double gapSm = 8;
+  static const double gapMd = 12;
+  static const double gapLg = 16;
+  static const double gapXl = 24;
+  static const double sectionGap = 32;
+
+  // --- Motion ---
+  static const Duration stateChange = Duration(milliseconds: 120);
+  static const Duration surfaceEnter = Duration(milliseconds: 220);
+  static const Duration surfaceExit = Duration(milliseconds: 150);
+  static const Curve surfaceCurve = Cubic(0.2, 0, 0, 1);
+
+  /// Soft ambient shadow for elevated cards / FAB (crisp tactile).
+  static List<BoxShadow> cardShadow(ColorScheme scheme) {
     if (scheme.brightness == Brightness.dark) {
       return [
         BoxShadow(
-          color: Colors.black.withValues(alpha: 0.45),
-          blurRadius: 20,
-          offset: const Offset(0, 8),
-        ),
-        BoxShadow(
-          color: Colors.white.withValues(alpha: 0.06),
-          blurRadius: 1,
-          offset: const Offset(0, -1),
+          color: Colors.black.withValues(alpha: 0.35),
+          blurRadius: 12,
+          offset: const Offset(0, 4),
         ),
       ];
     }
     return [
       BoxShadow(
-        color: primary.withValues(alpha: 0.12),
-        blurRadius: 20,
-        offset: const Offset(0, 8),
-      ),
-      BoxShadow(
-        color: Colors.white.withValues(alpha: 0.9),
-        blurRadius: 2,
-        offset: const Offset(0, -1),
+        color: const Color(0xFF1B1C1C).withValues(alpha: 0.06),
+        blurRadius: 12,
+        offset: const Offset(0, 4),
       ),
     ];
   }
-
-  static List<BoxShadow> clayShadowPressed(ColorScheme scheme) {
-    return [
-      BoxShadow(
-        color: (scheme.brightness == Brightness.dark ? Colors.black : primary)
-            .withValues(alpha: 0.10),
-        blurRadius: 8,
-        offset: const Offset(0, 3),
-      ),
-    ];
-  }
-
-  /// Gradient for primary clay buttons (indigo light -> base).
-  static const LinearGradient primaryGradient = LinearGradient(
-    colors: [Color(0xFF6366F1), Color(0xFF4F46E5)],
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
-  );
-
-  /// Gradient for accent clay buttons (orange light -> base).
-  static const LinearGradient accentGradient = LinearGradient(
-    colors: [Color(0xFFFB923C), Color(0xFFEA580C)],
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
-  );
-
-  /// Gradient for the hero/welcome card.
-  static const LinearGradient heroGradient = LinearGradient(
-    colors: [Color(0xFF4F46E5), Color(0xFF7C3AED), Color(0xFFEA580C)],
-    begin: Alignment.topRight,
-    end: Alignment.bottomLeft,
-  );
 
   /// Score color by ratio (same thresholds as before: >= .7 good, >= .5 ok).
+  /// Good = teal, ok = crimson, low = error.
   static Color scoreColor(double ratio, Brightness brightness) {
     if (ratio >= 0.7) {
       return brightness == Brightness.dark ? darkSuccess : success;
     }
-    if (ratio >= 0.5) return primary;
-    return brightness == Brightness.dark ? darkDestructive : destructive;
+    if (ratio >= 0.5) return brightness == Brightness.dark ? darkPrimary : primary;
+    return brightness == Brightness.dark ? darkError : error;
   }
 }
 
 abstract final class AppTheme {
   static TextTheme _textTheme(Color baseColor) {
     return TextTheme(
-      displayLarge: GoogleFonts.balooBhaijaan2(
-          fontSize: 32, fontWeight: FontWeight.w800, color: baseColor, height: 1.25),
-      displayMedium: GoogleFonts.balooBhaijaan2(
-          fontSize: 28, fontWeight: FontWeight.w800, color: baseColor, height: 1.25),
-      displaySmall: GoogleFonts.balooBhaijaan2(
-          fontSize: 24, fontWeight: FontWeight.w800, color: baseColor, height: 1.3),
-      headlineLarge: GoogleFonts.balooBhaijaan2(
-          fontSize: 22, fontWeight: FontWeight.w700, color: baseColor, height: 1.3),
-      headlineMedium: GoogleFonts.balooBhaijaan2(
-          fontSize: 20, fontWeight: FontWeight.w700, color: baseColor, height: 1.35),
-      headlineSmall: GoogleFonts.balooBhaijaan2(
-          fontSize: 18, fontWeight: FontWeight.w700, color: baseColor, height: 1.35),
-      titleLarge: GoogleFonts.balooBhaijaan2(
-          fontSize: 17, fontWeight: FontWeight.w700, color: baseColor, height: 1.4),
-      titleMedium: GoogleFonts.balooBhaijaan2(
-          fontSize: 16, fontWeight: FontWeight.w700, color: baseColor, height: 1.4),
-      titleSmall: GoogleFonts.balooBhaijaan2(
-          fontSize: 14, fontWeight: FontWeight.w700, color: baseColor, height: 1.4),
-      bodyLarge: GoogleFonts.cairo(
-          fontSize: 16, fontWeight: FontWeight.w500, color: baseColor, height: 1.6),
-      bodyMedium: GoogleFonts.cairo(
-          fontSize: 15, fontWeight: FontWeight.w500, color: baseColor, height: 1.6),
-      bodySmall: GoogleFonts.cairo(
-          fontSize: 13, fontWeight: FontWeight.w500, color: baseColor, height: 1.6),
-      labelLarge: GoogleFonts.cairo(
-          fontSize: 15, fontWeight: FontWeight.w700, color: baseColor, height: 1.5),
-      labelMedium: GoogleFonts.cairo(
-          fontSize: 13, fontWeight: FontWeight.w700, color: baseColor, height: 1.5),
-      labelSmall: GoogleFonts.cairo(
-          fontSize: 12, fontWeight: FontWeight.w700, color: baseColor, height: 1.5),
+      displayLarge: GoogleFonts.almarai(
+          fontSize: 36, fontWeight: FontWeight.w800, color: baseColor, height: 44 / 36),
+      displayMedium: GoogleFonts.almarai(
+          fontSize: 28, fontWeight: FontWeight.w800, color: baseColor, height: 36 / 28),
+      displaySmall: GoogleFonts.almarai(
+          fontSize: 28, fontWeight: FontWeight.w800, color: baseColor, height: 36 / 28),
+      headlineLarge: GoogleFonts.almarai(
+          fontSize: 24, fontWeight: FontWeight.w700, color: baseColor, height: 32 / 24),
+      headlineMedium: GoogleFonts.almarai(
+          fontSize: 20, fontWeight: FontWeight.w700, color: baseColor, height: 28 / 20),
+      headlineSmall: GoogleFonts.almarai(
+          fontSize: 20, fontWeight: FontWeight.w700, color: baseColor, height: 28 / 20),
+      titleLarge: GoogleFonts.almarai(
+          fontSize: 16, fontWeight: FontWeight.w700, color: baseColor, height: 24 / 16),
+      titleMedium: GoogleFonts.almarai(
+          fontSize: 16, fontWeight: FontWeight.w700, color: baseColor, height: 24 / 16),
+      titleSmall: GoogleFonts.almarai(
+          fontSize: 16, fontWeight: FontWeight.w700, color: baseColor, height: 24 / 16),
+      bodyLarge: GoogleFonts.tajawal(
+          fontSize: 16, fontWeight: FontWeight.w500, color: baseColor, height: 24 / 16),
+      bodyMedium: GoogleFonts.tajawal(
+          fontSize: 14, fontWeight: FontWeight.w400, color: baseColor, height: 22 / 14),
+      bodySmall: GoogleFonts.tajawal(
+          fontSize: 14, fontWeight: FontWeight.w400, color: baseColor, height: 22 / 14),
+      labelLarge: GoogleFonts.almarai(
+          fontSize: 14, fontWeight: FontWeight.w700, color: baseColor, height: 20 / 14),
+      labelMedium: GoogleFonts.almarai(
+          fontSize: 14, fontWeight: FontWeight.w700, color: baseColor, height: 20 / 14),
+      labelSmall: GoogleFonts.tajawal(
+          fontSize: 12, fontWeight: FontWeight.w500, color: baseColor, height: 16 / 12),
     );
   }
+
+  /// Mono text style for grades (/20), counts and Chat IDs.
+  /// Latin numerals always.
+  static TextStyle monoMetric([Color? color]) => GoogleFonts.jetBrainsMono(
+        fontSize: 16,
+        fontWeight: FontWeight.w700,
+        color: color,
+        height: 22 / 16,
+      );
+
+  static TextStyle monoSmall([Color? color]) => GoogleFonts.jetBrainsMono(
+        fontSize: 12,
+        fontWeight: FontWeight.w500,
+        color: color,
+        height: 16 / 12,
+      );
 
   static ThemeData light() {
     const scheme = ColorScheme.light(
       primary: AppTokens.primary,
-      onPrimary: Colors.white,
+      onPrimary: Color(0xFFFFFFFF),
+      primaryContainer: AppTokens.primaryContainer,
+      onPrimaryContainer: Color(0xFFFFADB6),
       secondary: AppTokens.secondary,
-      onSecondary: Color(0xFF0F172A),
-      tertiary: AppTokens.accent,
-      onTertiary: Colors.white,
-      surface: AppTokens.card,
-      onSurface: AppTokens.foreground,
-      surfaceContainerHighest: AppTokens.muted,
-      onSurfaceVariant: AppTokens.mutedForeground,
-      outline: AppTokens.border,
-      error: AppTokens.destructive,
-      onError: Colors.white,
+      onSecondary: Color(0xFFFFFFFF),
+      secondaryContainer: AppTokens.secondaryContainer,
+      onSecondaryContainer: Color(0xFF006F67),
+      tertiary: AppTokens.tertiary,
+      onTertiary: Color(0xFFFFFFFF),
+      tertiaryContainer: Color(0xFF005C45),
+      onTertiaryContainer: Color(0xFF88D2B5),
+      error: AppTokens.error,
+      onError: Color(0xFFFFFFFF),
+      errorContainer: Color(0xFFFFDAD6),
+      onErrorContainer: Color(0xFF93000A),
+      surface: AppTokens.surface,
+      onSurface: AppTokens.onSurface,
+      surfaceDim: Color(0xFFDBDADA),
+      surfaceBright: Color(0xFFFBF9F9),
+      surfaceContainerLowest: AppTokens.surfaceLowest,
+      surfaceContainerLow: AppTokens.surfaceLow,
+      surfaceContainer: AppTokens.surfaceContainer,
+      surfaceContainerHigh: AppTokens.surfaceHigh,
+      surfaceContainerHighest: AppTokens.surfaceHighest,
+      onSurfaceVariant: AppTokens.onSurfaceVariant,
+      surfaceVariant: AppTokens.surfaceVariant,
+      outline: AppTokens.outline,
+      outlineVariant: AppTokens.outlineVariant,
+      inverseSurface: Color(0xFF303031),
+      onInverseSurface: Color(0xFFF2F0F0),
+      inversePrimary: Color(0xFFFFB2BA),
     );
     return _build(scheme, AppTokens.background);
   }
@@ -182,38 +204,56 @@ abstract final class AppTheme {
   static ThemeData dark() {
     const scheme = ColorScheme.dark(
       primary: AppTokens.darkPrimary,
-      onPrimary: Color(0xFF1E1B4B),
-      secondary: AppTokens.secondary,
-      onSecondary: Color(0xFF0F172A),
-      tertiary: AppTokens.darkAccent,
-      onTertiary: Color(0xFF431407),
-      surface: AppTokens.darkCard,
-      onSurface: AppTokens.darkForeground,
-      surfaceContainerHighest: AppTokens.darkMuted,
-      onSurfaceVariant: AppTokens.darkMutedForeground,
-      outline: AppTokens.darkBorder,
-      error: AppTokens.darkDestructive,
-      onError: Color(0xFF450A0A),
+      onPrimary: Color(0xFF670020),
+      primaryContainer: AppTokens.darkPrimaryContainer,
+      onPrimaryContainer: Color(0xFFFFADB6),
+      secondary: AppTokens.darkSecondary,
+      onSecondary: Color(0xFF003733),
+      secondaryContainer: AppTokens.darkSecondaryContainer,
+      onSecondaryContainer: Color(0xFF9AF0E5),
+      tertiary: AppTokens.darkTertiary,
+      onTertiary: Color(0xFF003829),
+      tertiaryContainer: Color(0xFF005C45),
+      onTertiaryContainer: Color(0xFF88D2B5),
+      error: AppTokens.darkError,
+      onError: Color(0xFF690005),
+      errorContainer: Color(0xFF93000A),
+      onErrorContainer: Color(0xFFFFDAD6),
+      surface: AppTokens.darkSurface,
+      onSurface: AppTokens.darkOnSurface,
+      surfaceDim: Color(0xFF131314),
+      surfaceBright: Color(0xFF393939),
+      surfaceContainerLowest: AppTokens.darkSurfaceLowest,
+      surfaceContainerLow: AppTokens.darkSurfaceLow,
+      surfaceContainer: AppTokens.darkSurfaceContainer,
+      surfaceContainerHigh: AppTokens.darkSurfaceHigh,
+      surfaceContainerHighest: AppTokens.darkSurfaceHighest,
+      onSurfaceVariant: AppTokens.darkOnSurfaceVariant,
+      surfaceVariant: AppTokens.darkSurfaceVariant,
+      outline: AppTokens.darkOutline,
+      outlineVariant: AppTokens.darkOutlineVariant,
+      inverseSurface: Color(0xFFE4E2E2),
+      onInverseSurface: Color(0xFF303031),
+      inversePrimary: Color(0xFFB32446),
     );
     return _build(scheme, AppTokens.darkBackground);
   }
 
   static ThemeData _build(ColorScheme scheme, Color scaffoldBg) {
-    final isDark = scheme.brightness == Brightness.dark;
     final textTheme = _textTheme(scheme.onSurface);
     final fieldBorder = OutlineInputBorder(
       borderRadius: BorderRadius.circular(AppTokens.radiusField),
-      borderSide: BorderSide(color: scheme.outline, width: 1.5),
+      borderSide: BorderSide(color: scheme.outline, width: 1),
     );
     return ThemeData(
       useMaterial3: true,
       brightness: scheme.brightness,
       colorScheme: scheme,
       scaffoldBackgroundColor: scaffoldBg,
-      cardColor: scheme.surface,
+      cardColor: scheme.surfaceContainerLowest,
       textTheme: textTheme,
       appBarTheme: AppBarTheme(
-        backgroundColor: Colors.transparent,
+        backgroundColor: scaffoldBg,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
@@ -221,11 +261,11 @@ abstract final class AppTheme {
         iconTheme: IconThemeData(color: scheme.onSurface),
       ),
       cardTheme: CardThemeData(
-        color: scheme.surface,
+        color: scheme.surfaceContainerLowest,
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTokens.radiusCard),
-          side: BorderSide(color: scheme.outline, width: 1.5),
+          side: BorderSide(color: scheme.outlineVariant, width: 1),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -241,9 +281,9 @@ abstract final class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: scheme.primary,
+          foregroundColor: scheme.onSurface,
           minimumSize: const Size.fromHeight(52),
-          side: BorderSide(color: scheme.primary, width: 1.5),
+          side: BorderSide(color: scheme.outline, width: 1),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppTokens.radiusButton),
           ),
@@ -258,80 +298,66 @@ abstract final class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: isDark ? AppTokens.darkMuted : AppTokens.muted,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        fillColor: scheme.surfaceContainerLowest,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         border: fieldBorder,
         enabledBorder: fieldBorder,
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppTokens.radiusField),
-          borderSide: BorderSide(color: scheme.primary, width: 2),
+          borderSide: BorderSide(color: scheme.primary, width: 1.5),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppTokens.radiusField),
-          borderSide: BorderSide(color: scheme.error, width: 1.5),
+          borderSide: BorderSide(color: scheme.error, width: 1),
         ),
-        labelStyle: textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-        hintStyle: textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+        labelStyle:
+            textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+        hintStyle:
+            textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
       ),
       chipTheme: ChipThemeData(
-        backgroundColor: isDark ? AppTokens.darkMuted : AppTokens.muted,
+        backgroundColor: scheme.surfaceContainer,
         selectedColor: scheme.primary,
         labelStyle: textTheme.labelMedium,
-        secondaryLabelStyle: textTheme.labelMedium?.copyWith(color: scheme.onPrimary),
+        secondaryLabelStyle:
+            textTheme.labelMedium?.copyWith(color: scheme.onPrimary),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTokens.radiusChip),
-          side: BorderSide(color: scheme.outline, width: 1.5),
+          side: BorderSide(color: scheme.outlineVariant, width: 1),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: scheme.surface,
-        elevation: 0,
-        height: 72,
-        indicatorColor: scheme.primary.withValues(alpha: 0.16),
-        indicatorShape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTokens.radiusChip),
-        ),
-        labelTextStyle: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return textTheme.labelSmall?.copyWith(color: scheme.primary);
-          }
-          return textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant);
-        }),
-        iconTheme: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.selected)) {
-            return IconThemeData(color: scheme.primary, size: 24);
-          }
-          return IconThemeData(color: scheme.onSurfaceVariant, size: 24);
-        }),
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: scheme.primary,
         foregroundColor: scheme.onPrimary,
-        elevation: 6,
+        elevation: 2,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTokens.radiusButton),
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: scheme.surface,
+        backgroundColor: scheme.surfaceContainerLowest,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTokens.radiusSheet),
-          side: BorderSide(color: scheme.outline, width: 1.5),
+          borderRadius: BorderRadius.circular(AppTokens.radiusCard),
+          side: BorderSide(color: scheme.outlineVariant, width: 1),
         ),
         titleTextStyle: textTheme.headlineSmall,
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: scheme.surface,
+        backgroundColor: scheme.surfaceContainerLowest,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(
-            top: Radius.circular(AppTokens.radiusSheet),
+            top: Radius.circular(AppTokens.radiusCard),
           ),
         ),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: isDark ? AppTokens.darkCard : AppTokens.foreground,
+        backgroundColor: scheme.inverseSurface,
+        contentTextStyle: textTheme.bodyMedium?.copyWith(
+          color: scheme.onInverseSurface,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTokens.radiusField),
         ),
@@ -345,10 +371,10 @@ abstract final class AppTheme {
           ),
         ),
       ),
-      dividerTheme: DividerThemeData(color: scheme.outline, thickness: 1),
+      dividerTheme: DividerThemeData(color: scheme.outlineVariant, thickness: 1),
       progressIndicatorTheme: ProgressIndicatorThemeData(
         color: scheme.primary,
-        linearTrackColor: scheme.outline.withValues(alpha: 0.5),
+        linearTrackColor: scheme.outlineVariant,
       ),
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
@@ -360,7 +386,7 @@ abstract final class AppTheme {
   }
 }
 
-/// Fade + slight upward slide page transition (used on all platforms).
+/// Fade + slight upward slide page transition (220ms, design-system curve).
 class FadeSlidePageTransitionsBuilder extends PageTransitionsBuilder {
   const FadeSlidePageTransitionsBuilder();
 
@@ -372,8 +398,10 @@ class FadeSlidePageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    final curved =
-        CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+    final curved = CurvedAnimation(
+      parent: animation,
+      curve: AppTokens.surfaceCurve,
+    );
     return FadeTransition(
       opacity: curved,
       child: SlideTransition(

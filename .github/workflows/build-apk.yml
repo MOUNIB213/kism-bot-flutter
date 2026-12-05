@@ -40,6 +40,37 @@ jobs:
           else
             echo "No KEYSTORE_BASE64 secret — building with the debug key fallback."
           fi
+      - name: Write Firebase config from secrets (optional)
+        # Secrets (set in repo Settings > Secrets and variables > Actions):
+        #   FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN, FIREBASE_PROJECT_ID,
+        #   FIREBASE_STORAGE_BUCKET, FIREBASE_MESSAGING_SENDER_ID, FIREBASE_APP_ID
+        # When all six are set, the real config is written into
+        # lib/config/firebase_options.dart at build time (never committed).
+        # When absent, the placeholders stay and the app runs in stub mode
+        # (Telegram login only; email/Google show a guidance message).
+        working-directory: kism_app
+        run: |
+          if [ -n "${{ secrets.FIREBASE_API_KEY }}" ] && [ -n "${{ secrets.FIREBASE_AUTH_DOMAIN }}" ] && [ -n "${{ secrets.FIREBASE_PROJECT_ID }}" ] && [ -n "${{ secrets.FIREBASE_STORAGE_BUCKET }}" ] && [ -n "${{ secrets.FIREBASE_MESSAGING_SENDER_ID }}" ] && [ -n "${{ secrets.FIREBASE_APP_ID }}" ]; then
+            cat > lib/config/firebase_options.dart <<'EOF'
+            // 3AM3 — Firebase configuration (written by CI from secrets).
+            // Never commit real keys; this file is generated at build time.
+            class FirebaseOptionsConfig {
+              FirebaseOptionsConfig._();
+
+              static const apiKey = '${{ secrets.FIREBASE_API_KEY }}';
+              static const authDomain = '${{ secrets.FIREBASE_AUTH_DOMAIN }}';
+              static const projectId = '${{ secrets.FIREBASE_PROJECT_ID }}';
+              static const storageBucket = '${{ secrets.FIREBASE_STORAGE_BUCKET }}';
+              static const messagingSenderId = '${{ secrets.FIREBASE_MESSAGING_SENDER_ID }}';
+              static const appId = '${{ secrets.FIREBASE_APP_ID }}';
+
+              static bool get isConfigured => !apiKey.startsWith('PASTE_YOUR');
+            }
+            EOF
+            echo "Firebase config written from secrets."
+          else
+            echo "Firebase secrets incomplete or missing — building in stub mode (Telegram login only)."
+          fi
       - name: Get packages, Analyze & Build Release APK
         working-directory: kism_app
         run: |

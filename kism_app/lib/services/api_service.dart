@@ -137,6 +137,46 @@ class KismApiService {
     return data;
   }
 
+  /// مثل [_decode] لكن للاستجابات الثنائية (تنزيل ملفات): يعيد البايتات الخام
+  /// عند 200، ويرمي [ApiException] برسالة عربية عند 401/403/404/500.
+  Future<List<int>> _decodeBytes(http.Response res) async {
+    if (res.statusCode == 200) {
+      return res.bodyBytes;
+    }
+    String? serverMessage;
+    final bodyStr = utf8.decode(res.bodyBytes);
+    if (bodyStr.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(bodyStr);
+        if (decoded is Map<String, dynamic>) {
+          serverMessage = decoded['error']?.toString();
+        }
+      } catch (_) {
+        // جسم الخطأ ليس JSON — نستخدم الرسائل الافتراضية أدناه.
+      }
+    }
+    if (res.statusCode == 401) {
+      await clearSession();
+      throw ApiException(
+        serverMessage ?? 'انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً.',
+        statusCode: 401,
+      );
+    }
+    if (res.statusCode == 403) {
+      throw ApiException(
+        serverMessage ?? 'غير مصرح لك بتنزيل هذا الملف.',
+        statusCode: 403,
+      );
+    }
+    if (res.statusCode == 404) {
+      throw ApiException(serverMessage ?? 'الملف غير موجود.', statusCode: 404);
+    }
+    throw ApiException(
+      serverMessage ?? 'تعذر تنزيل الملف (${res.statusCode}).',
+      statusCode: res.statusCode,
+    );
+  }
+
   Future<bool> checkHealth() async {
     final res = await _run(() => http.get(_uri('/api/health')));
     final data = await _decode(res);
@@ -238,13 +278,25 @@ class KismApiService {
     await _decode(res);
   }
 
+  /// تنزيل ملف التصحيح النموذجي لدرجة معينة كبايتات خام.
+  Future<List<int>> downloadCorrection(int gradeId) async {
+    final res = await _run(
+      () => http.get(_uri('/api/grades/$gradeId/correction/download'), headers: _headers),
+    );
+    return _decodeBytes(res);
+  }
+
   Future<List<dynamic>> getFiles() async {
     final res = await _run(() => http.get(_uri('/api/files'), headers: _headers));
     final data = await _decode(res);
     return (data['files'] as List<dynamic>?) ?? [];
   }
 
-  Future<void> uploadFile({
+  /// Uploads a file to the bot (POST /api/files, multipart). The bot
+  /// stores it in the private Telegram channel and returns
+  /// `{"ok": true}` — no file id, so callers that need the id
+  /// re-list with [getFiles] and match the newest row.
+  Future<Map<String, dynamic>> uploadFile({
     required String title,
     required String subject,
     required String category,
@@ -258,7 +310,7 @@ class KismApiService {
       ..fields['category'] = category
       ..files.add(http.MultipartFile.fromBytes('file', fileBytes, filename: file.name));
     final res = await _run(() async => http.Response.fromStream(await req.send()));
-    await _decode(res);
+    return _decode(res);
   }
 
   Future<void> sendFileToTelegram(int fileId) async {
@@ -266,6 +318,14 @@ class KismApiService {
       () => http.post(_uri('/api/files/$fileId/send-to-me'), headers: _headers),
     );
     await _decode(res);
+  }
+
+  /// تنزيل ملف مشترك كبايتات خام.
+  Future<List<int>> downloadFile(int fileId) async {
+    final res = await _run(
+      () => http.get(_uri('/api/files/$fileId/download'), headers: _headers),
+    );
+    return _decodeBytes(res);
   }
 
   Future<List<dynamic>> getTeachers() async {

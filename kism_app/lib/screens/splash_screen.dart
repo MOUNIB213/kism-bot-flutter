@@ -1,10 +1,13 @@
-// 3AM3 — animated splash screen.
-// Logo scales in with an elastic bounce + glow pulse, the "3AM3" letters
-// fade in one by one, then the whole screen calls onFinished.
-// Shown while the saved session loads (main.dart).
+// 3AM3 — splash screen (v3.0).
+// The word «مرحباً» in Amiri calligraphy is revealed step by step like
+// handwriting (a width reveal, so the Arabic letters keep their correct
+// joined shaping), with a blinking writing cursor, then
+// «3AM3 — تسيير القسم» fades in and onFinished fires automatically
+// (2.5s max). Alabaster background in light mode, dark surface in
+// dark mode. Respects MediaQuery.disableAnimations.
+import 'dart:async';
 import 'package:flutter/material.dart';
-import '../theme/app_theme.dart';
-import '../widgets/clay_widgets.dart';
+import 'package:google_fonts/google_fonts.dart';
 
 class SplashScreen extends StatefulWidget {
   final VoidCallback onFinished;
@@ -15,136 +18,136 @@ class SplashScreen extends StatefulWidget {
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-  late final Animation<double> _logoScale;
-  late final Animation<double> _glow;
-  late final Animation<double> _wordOpacity;
+class _SplashScreenState extends State<SplashScreen> {
+  static const String _word = 'مرحباً';
+  static const Duration _finishAfter = Duration(milliseconds: 2500);
+  static const Duration _letterStep = Duration(milliseconds: 200);
+
+  int _shown = 0;
+  bool _subtitleVisible = false;
+  bool _cursorOn = true;
+  bool _finished = false;
+  Timer? _letterTimer;
+  Timer? _cursorTimer;
+  Timer? _finishTimer;
+  bool _started = false;
 
   @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1500),
-    );
-    _logoScale = Tween<double>(begin: 0.6, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _ctrl,
-        curve: const Interval(0.0, 0.55, curve: Curves.elasticOut),
-      ),
-    );
-    _glow = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _ctrl,
-        curve: const Interval(0.25, 0.8, curve: Curves.easeOut),
-      ),
-    );
-    _wordOpacity = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _ctrl,
-        curve: const Interval(0.45, 0.9, curve: Curves.easeIn),
-      ),
-    );
-    _ctrl.forward();
-    Future.delayed(const Duration(milliseconds: 1900), () {
-      if (mounted) widget.onFinished();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    final noAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (noAnim) {
+      _shown = _word.length;
+      _subtitleVisible = true;
+      _finishTimer = Timer(const Duration(milliseconds: 600), _finish);
+      return;
+    }
+    _letterTimer = Timer.periodic(_letterStep, (timer) {
+      if (!mounted) return;
+      setState(() {
+        if (_shown < _word.length) {
+          _shown++;
+        } else {
+          timer.cancel();
+          _subtitleVisible = true;
+        }
+      });
     });
+    _cursorTimer = Timer.periodic(const Duration(milliseconds: 450), (_) {
+      if (mounted) setState(() => _cursorOn = !_cursorOn);
+    });
+    _finishTimer = Timer(_finishAfter, _finish);
+  }
+
+  void _finish() {
+    if (_finished) return;
+    _finished = true;
+    widget.onFinished();
   }
 
   @override
   void dispose() {
-    _ctrl.dispose();
+    _letterTimer?.cancel();
+    _cursorTimer?.cancel();
+    _finishTimer?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isDark = scheme.brightness == Brightness.dark;
+    final reveal = _shown / _word.length;
     return Scaffold(
-      body: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: isDark
-                ? const [Color(0xFF12102B), Color(0xFF1E1B4B)]
-                : const [Color(0xFFEEF2FF), Color(0xFFE0E7FF)],
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-          ),
-        ),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AnimatedBuilder(
-                animation: _ctrl,
-                builder: (context, child) {
-                  return Transform.scale(
-                    scale: _logoScale.value,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(28),
-                        boxShadow: [
-                          BoxShadow(
-                            color: AppTokens.primary.withValues(
-                              alpha: 0.35 * _glow.value,
-                            ),
-                            blurRadius: 40 * _glow.value + 8,
-                            spreadRadius: 4 * _glow.value,
-                          ),
-                        ],
+      backgroundColor: scheme.surface,
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Handwriting reveal: the whole word is one Text (so the
+            // letters join correctly) revealed right-to-left step by step.
+            Directionality(
+              textDirection: TextDirection.rtl,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Align(
+                    alignment: Alignment.centerRight,
+                    widthFactor: reveal == 0 ? 0.001 : reveal,
+                    child: Text(
+                      _word,
+                      style: GoogleFonts.amiri(
+                        fontSize: 64,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.primary,
+                        height: 1.4,
                       ),
-                      child: const AppLogo(size: 128, showWordmark: false),
                     ),
-                  );
-                },
-              ),
-              const SizedBox(height: 28),
-              AnimatedBuilder(
-                animation: _wordOpacity,
-                builder: (context, child) {
-                  return Opacity(
-                    opacity: _wordOpacity.value,
-                    child: child,
-                  );
-                },
-                child: Column(
-                  children: [
-                    Text(
-                      '3AM3',
-                      style: Theme.of(context)
-                          .textTheme
-                          .displayLarge
-                          ?.copyWith(
-                            color: scheme.primary,
-                            letterSpacing: 8,
-                            fontSize: 44,
-                          ),
+                  ),
+                  const SizedBox(width: 6),
+                  AnimatedOpacity(
+                    opacity: _cursorOn && !_subtitleVisible ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 150),
+                    child: Container(
+                      width: 3,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        color: scheme.primary,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'تسيير القسم',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleMedium
-                          ?.copyWith(color: scheme.onSurfaceVariant),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 48),
-              SizedBox(
-                width: 28,
-                height: 28,
-                child: CircularProgressIndicator(
-                  strokeWidth: 3,
-                  color: scheme.primary,
-                ),
+            ),
+            const SizedBox(height: 12),
+            AnimatedOpacity(
+              opacity: _subtitleVisible ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 220),
+              child: Column(
+                children: [
+                  Text(
+                    '3AM3',
+                    style: Theme.of(context).textTheme.displayMedium?.copyWith(
+                          color: scheme.primary,
+                          letterSpacing: 8,
+                        ),
+                    textDirection: TextDirection.ltr,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'تسيير القسم',
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

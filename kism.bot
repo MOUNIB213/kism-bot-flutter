@@ -15,6 +15,7 @@ import secrets
 import string
 from datetime import datetime
 from typing import Any, Optional
+from urllib.parse import quote
 
 import aiosqlite
 from aiohttp import web
@@ -1149,6 +1150,33 @@ def create_api_server(bot: Bot) -> web.Application:
         await _finalize_grade(bot, u["telegram_id"], {"student_id": student_id, "exam_title": exam_title, "score": score}, corr_file_id, corr_title)
         return web.json_response({"ok": True})
 
+    def _download_content_type(file_name: str) -> str:
+        ext = file_name.rsplit(".", 1)[-1].lower() if "." in file_name else ""
+        return {
+            "pdf": "application/pdf",
+            "jpg": "image/jpeg",
+            "jpeg": "image/jpeg",
+            "png": "image/png",
+        }.get(ext, "application/octet-stream")
+
+    def _content_disposition(file_name: str) -> str:
+        # اسم آمن ASCII لـ filename + الاسم الكامل UTF-8 في filename* (RFC 5987)
+        safe = "".join(c if c.isascii() and c not in '"\\\n\r' else "_" for c in file_name) or "file"
+        return f"attachment; filename=\"{safe}\"; filename*=UTF-8''{quote(file_name, safe='')}"
+
+    async def _fetch_telegram_bytes(file_id: str) -> bytes:
+        tg_file = await bot.get_file(file_id)
+        if not tg_file.file_path:
+            raise ValueError("Telegram did not return a file path")
+        downloaded = await bot.download_file(tg_file.file_path)
+        if isinstance(downloaded, (bytes, bytearray)):
+            return bytes(downloaded)
+        try:
+            return downloaded.getvalue()
+        except AttributeError:
+            downloaded.seek(0)
+            return downloaded.read()
+
     async def api_send_correction(request: web.Request) -> web.Response:
         u = await auth_user(request)
         if not u:
@@ -1162,6 +1190,30 @@ def create_api_server(bot: Bot) -> web.Application:
             return web.json_response({"error": "لا يوجد ملف تصحيح مرفق."}, status=404)
         await bot.send_document(u["telegram_id"], g["correction_file_id"], caption=f"✅ التصحيح النموذجي — {g['subject']} ({g['exam_title']})")
         return web.json_response({"ok": True})
+
+    async def api_download_correction(request: web.Request) -> web.Response:
+        u = await auth_user(request)
+        if not u:
+            return web.json_response({"error": "Unauthorized"}, status=401)
+        gid = int(request.match_info["id"])
+        async with aiosqlite.connect(DB_PATH) as db:
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute("SELECT * FROM grades WHERE id = ?", (gid,))
+            g = await cur.fetchone()
+        if not g or not g["correction_file_id"]:
+            return web.json_response({"error": "لا يوجد ملف تصحيح مرفق."}, status=404)
+        if g["student_id"] != u["telegram_id"] and u["role"] not in ("teacher", "admin"):
+            return web.json_response({"error": "غير مصرح لك بتنزيل هذا التصحيح."}, status=403)
+        try:
+            data = await _fetch_telegram_bytes(g["correction_file_id"])
+        except Exception:
+            return web.json_response({"error": "تعذر تنزيل التصحيح من تلغرام، يرجى المحاولة لاحقاً."}, status=502)
+        file_name = g["correction_title"] or "correction.pdf"
+        return web.Response(
+            body=data,
+            content_type=_download_content_type(file_name),
+            headers={"Content-Disposition": _content_disposition(file_name)},
+        )
 
     async def api_files(request: web.Request) -> web.Response:
         u = await auth_user(request)
@@ -1219,6 +1271,28 @@ def create_api_server(bot: Bot) -> web.Application:
             return web.json_response({"error": "الملف غير موجود."}, status=404)
         await bot.send_document(u["telegram_id"], row["file_id"], caption=f"📄 <b>{row['title']}</b>\n• المادة: {row['subject']}")
         return web.json_response({"ok": True})
+
+    async def api_download_file(request: web.Request) -> web.Response:
+        u = await auth_user(request)
+        if not u:
+            return web.json_response({"error": "Unauthorized"}, status=401)
+        fid = int(request.match_info["id"])
+        async with aiosqlite.connect(DB_PATH) as db:
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute("SELECT * FROM files WHERE id = ?", (fid,))
+            row = await cur.fetchone()
+        if not row:
+            return web.json_response({"error": "الملف غير موجود."}, status=404)
+        try:
+            data = await _fetch_telegram_bytes(row["file_id"])
+        except Exception:
+            return web.json_response({"error": "تعذر تنزيل الملف من تلغرام، يرجى المحاولة لاحقاً."}, status=502)
+        file_name = row["file_name"] or "file"
+        return web.Response(
+            body=data,
+            content_type=_download_content_type(file_name),
+            headers={"Content-Disposition": _content_disposition(file_name)},
+        )
 
     async def api_teachers(request: web.Request) -> web.Response:
         u = await auth_user(request)
@@ -1342,9 +1416,11 @@ def create_api_server(bot: Bot) -> web.Application:
     app.router.add_get("/api/grades", api_grades)
     app.router.add_post("/api/grades", api_add_grade)
     app.router.add_post("/api/grades/{id}/send-correction", api_send_correction)
+    app.router.add_get("/api/grades/{id}/correction/download", api_download_correction)
     app.router.add_get("/api/files", api_files)
     app.router.add_post("/api/files", api_upload_file)
     app.router.add_post("/api/files/{id}/send-to-me", api_send_file_to_me)
+    app.router.add_get("/api/files/{id}/download", api_download_file)
     app.router.add_get("/api/teachers", api_teachers)
     app.router.add_post("/api/teachers/{id}/message", api_message_teacher)
     app.router.add_get("/api/students", api_students)

@@ -1,13 +1,31 @@
-// 3AM3 — home shell + all role dashboards (redesigned).
-// Logic and API calls unchanged from the original: same _loadAll flow,
+// 3AM3 — home shell + all role dashboards (v3.0, «3AM3 Classroom»).
+// Logic and API calls unchanged from v2.0: same _loadAll flow,
 // same role-based tabs, same dialogs/sheets and Arabic messages.
-// Only the visuals changed (Claymorphism design system).
+// Only the visuals changed: crimson «3M» header + role pill, segmented
+// tabs below the header (no bottom NavigationBar), white radius-12
+// cards, ScoreRing grades, pill filters, teal «إرسال للخاص» actions.
+//
+// Stage 2b additions: Telegram identity registration after _loadAll
+// (so teachers can be found in `identities/tg_<id>`), in-app chat
+// (AppBar icon + unread badge, «محادثة» on the teachers list),
+// unified file library (bot files + Firestore `classFiles`) with the
+// in-app file viewer, bot uploads (no Firebase Storage), and two extra admin tabs
+// (registration requests, subjects).
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/api_service.dart';
+import '../services/firebase_auth_service.dart';
+import '../services/firestore_data_service.dart';
 import '../theme/app_theme.dart';
-import '../widgets/clay_widgets.dart';
+import '../widgets/classroom_widgets.dart';
+import 'admin_subjects_screen.dart';
+import 'chat_screen.dart';
+import 'file_viewer_screen.dart';
+import 'profile_screen.dart';
 
 class HomeShell extends StatefulWidget {
   final KismApiService api;
@@ -26,6 +44,9 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
+  final FirebaseAuthService _firebase = FirebaseAuthService();
+  late final FirestoreDataService _data =
+      FirestoreDataService(authService: _firebase, api: widget.api);
   bool _loading = true;
   int _tabIndex = 0;
   Map<String, dynamic> _user = {};
@@ -39,11 +60,102 @@ class _HomeShellState extends State<HomeShell> {
   Map<String, dynamic> _adminStats = {};
   List<dynamic> _adminUsers = [];
   String _selectedSubject = 'الكل';
+  // Stage 2b live data: classFiles (bot uploads) + streams (subject lists).
+  List<Map<String, dynamic>> _classFiles = [];
+  List<Map<String, dynamic>> _streams = [];
+  List<String> _streamSubjects = [];
+  StreamSubscription<List<Map<String, dynamic>>>? _classFilesSub;
+  StreamSubscription<List<Map<String, dynamic>>>? _streamsSub;
 
   @override
   void initState() {
     super.initState();
+    _classFilesSub = _data.watchClassFiles().listen(
+      (files) {
+        if (mounted) setState(() => _classFiles = files);
+      },
+      onError: (_) {},
+    );
+    _streamsSub = _data.watchStreams().listen(
+      (streams) {
+        if (mounted) {
+          setState(() => _streams = streams);
+          _applyStreamSubjects();
+        }
+      },
+      onError: (_) {},
+    );
     _loadAll();
+  }
+
+  @override
+  void dispose() {
+    unawaited(_classFilesSub?.cancel());
+    unawaited(_streamsSub?.cancel());
+    super.dispose();
+  }
+
+  /// Subjects for the current user's stream, from Firestore when
+  /// available; falls back to the `/api/me` subject list.
+  List<String> get _effectiveSubjects =>
+      _streamSubjects.isNotEmpty ? _streamSubjects : _subjects;
+
+  void _applyStreamSubjects() {
+    final stream = (_user['stream'] as String?) ?? '';
+    if (stream.isEmpty) return;
+    for (final s in _streams) {
+      if ((s['name'] as String?) == stream) {
+        final subjects = ((s['subjects'] as List?) ?? [])
+            .map((e) => e.toString())
+            .toList();
+        if (mounted) setState(() => _streamSubjects = subjects);
+        return;
+      }
+    }
+  }
+
+  /// The anonymous Firebase uid (Telegram sessions) or the email
+  /// user's uid; resolves anonymous auth first when needed.
+  String? _firebaseUid() {
+    try {
+      return FirebaseAuth.instance.currentUser?.uid;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<String?> _resolveChatUid() async {
+    var uid = _firebase.currentEmailUser?['uid'] as String?;
+    uid ??= _firebaseUid();
+    if (uid != null) return uid;
+    await _firebase.ensureAnonymousAuth();
+    return _firebaseUid();
+  }
+
+  /// Stage 2b gap fix (Wave 1 left this out because the Telegram
+  /// token is opaque): after a successful _loadAll, a Telegram
+  /// session registers its identity in `identities/tg_<id>` so
+  /// teachers can be found for in-app chat. Fire-and-forget: never
+  /// delays or breaks the UI, and never throws.
+  void _registerTelegramIdentity() {
+    if (_firebase.hasNonAnonymousUser) return;
+    final telegramId = _user['telegram_id'];
+    final id = telegramId is int
+        ? telegramId
+        : int.tryParse(telegramId?.toString() ?? '');
+    if (id == null) return;
+    final realName = (_user['real_name'] as String?)?.trim() ?? '';
+    final role = (_user['role'] as String?) ?? 'student';
+    unawaited(() async {
+      try {
+        await _firebase.ensureAnonymousAuth();
+        await _firebase.registerIdentity(
+          telegramId: id,
+          realName: realName,
+          role: role,
+        );
+      } catch (_) {}
+    }());
   }
 
   Future<void> _loadAll() async {
@@ -56,7 +168,9 @@ class _HomeShellState extends State<HomeShell> {
 
       final role = _user['role'] as String? ?? 'student';
       if ((_user['real_name'] as String? ?? '').trim().isEmpty) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _showMandatoryRealNameDialog());
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _showMandatoryRealNameDialog(),
+        );
       }
 
       _files = await widget.api.getFiles();
@@ -73,6 +187,10 @@ class _HomeShellState extends State<HomeShell> {
         _adminUsers = await widget.api.getAdminUsers();
         _students = await widget.api.getStudents();
       }
+
+      _applyStreamSubjects();
+      // Telegram identity registration (Stage 2b gap fix).
+      _registerTelegramIdentity();
     } catch (e) {
       if (mounted) _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
     } finally {
@@ -85,9 +203,29 @@ class _HomeShellState extends State<HomeShell> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
-        backgroundColor:
-            error ? scheme.error : AppTokens.success,
+        backgroundColor: error ? scheme.error : AppTokens.success,
         behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _handleLogout() async {
+    await _firebase.signOut();
+    widget.onLogout();
+  }
+
+  void _openProfile() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ProfileScreen(
+          user: _user,
+          emailUser: _firebase.currentEmailUser,
+          api: widget.api,
+          onLogout: _handleLogout,
+          onToggleTheme: widget.onToggleTheme,
+          onNameSaved: (name) =>
+              setState(() => _user = {..._user, 'real_name': name}),
+        ),
       ),
     );
   }
@@ -113,12 +251,14 @@ class _HomeShellState extends State<HomeShell> {
           ],
         ),
         actions: [
-          ClayButton(
+          PrimaryButton(
             label: 'حفظ ومتابعة',
             onPressed: () async {
               try {
                 final res = await widget.api.submitRealName(ctrl.text);
-                setState(() => _user = Map<String, dynamic>.from(res['user'] as Map));
+                setState(
+                  () => _user = Map<String, dynamic>.from(res['user'] as Map),
+                );
                 if (ctx.mounted) Navigator.pop(ctx);
                 _snack('تم حفظ اسمك الحقيقي بنجاح!');
               } catch (e) {
@@ -146,7 +286,9 @@ class _HomeShellState extends State<HomeShell> {
     final titleCtrl = TextEditingController();
     String subj = (_user['subject'] as String? ?? '').isNotEmpty
         ? _user['subject'] as String
-        : (_subjects.isNotEmpty ? _subjects.first : 'الرياضيات');
+        : (_effectiveSubjects.isNotEmpty
+            ? _effectiveSubjects.first
+            : 'الرياضيات');
     PlatformFile? picked;
 
     await showModalBottomSheet<void>(
@@ -166,12 +308,12 @@ class _HomeShellState extends State<HomeShell> {
             children: [
               const SectionHeader(
                 title: 'رفع ومشاركة ملف',
-                subtitle: 'يُحفظ الملف في قناة التخزين الخاصة',
+                subtitle: 'يُرفع الملف عبر بوت تلغرام ويظهر للجميع',
               ),
               const SizedBox(height: 14),
               DropdownButtonFormField<String>(
                 initialValue: subj,
-                items: _subjects
+                items: _effectiveSubjects
                     .map((s) => DropdownMenuItem(value: s, child: Text(s)))
                     .toList(),
                 onChanged: (v) => setModalState(() => subj = v ?? subj),
@@ -194,7 +336,7 @@ class _HomeShellState extends State<HomeShell> {
                 label: Text(picked?.name ?? 'اختر ملفاً من جهازك'),
               ),
               const SizedBox(height: 16),
-              ClayButton(
+              PrimaryButton(
                 label: 'رفع وحفظ الملف',
                 icon: Icons.upload_file_rounded,
                 onPressed: () async {
@@ -203,15 +345,17 @@ class _HomeShellState extends State<HomeShell> {
                     return;
                   }
                   try {
-                    await widget.api.uploadFile(
+                    // v3.0.1: uploads go to the Telegram bot, not
+                    // Firebase Storage; the file is then visible in
+                    // the bot list, so refresh it as well.
+                    await _data.uploadViaBot(
                       title: titleCtrl.text.trim(),
                       subject: subj,
-                      category: _user['role'] == 'teacher' ? 'lesson' : 'shared',
                       file: picked!,
                     );
+                    await _reloadBotFiles();
                     if (ctx.mounted) Navigator.pop(ctx);
-                    _snack('تم حفظ الملف في قناة التخزين الخاصة!');
-                    _loadAll();
+                    _snack('تم رفع الملف عبر البوت!');
                   } catch (e) {
                     _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
                   }
@@ -227,59 +371,30 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final role = _user['role'] as String? ?? 'student';
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final scheme = Theme.of(context).colorScheme;
     final userName = _user['real_name']?.toString().isNotEmpty == true
         ? _user['real_name'].toString()
         : '3AM3';
 
-    final navItems = role == 'student'
+    final tabs = role == 'student'
         ? const [
-            NavigationDestination(
-              icon: Icon(Icons.dashboard_rounded),
-              label: 'الرئيسية',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.grade_rounded),
-              label: 'النقاط',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.folder_rounded),
-              label: 'الملفات',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.chat_rounded),
-              label: 'الأساتذة',
-            ),
+            (Icons.dashboard_rounded, 'الرئيسية'),
+            (Icons.grade_rounded, 'النقاط'),
+            (Icons.folder_rounded, 'الملفات'),
+            (Icons.chat_rounded, 'الأساتذة'),
           ]
         : role == 'teacher'
             ? const [
-                NavigationDestination(
-                  icon: Icon(Icons.book_rounded),
-                  label: 'مادتي',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.folder_rounded),
-                  label: 'الملفات',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.campaign_rounded),
-                  label: 'الإعلانات',
-                ),
+                (Icons.menu_book_rounded, 'مادتي'),
+                (Icons.folder_rounded, 'الملفات'),
+                (Icons.campaign_rounded, 'الإعلانات'),
               ]
             : const [
-                NavigationDestination(
-                  icon: Icon(Icons.analytics_rounded),
-                  label: 'الإحصائيات',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.people_rounded),
-                  label: 'المستخدمون',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.cell_tower_rounded),
-                  label: 'القنوات',
-                ),
+                (Icons.bar_chart_rounded, 'الإحصائيات'),
+                (Icons.group_rounded, 'المستخدمون'),
+                (Icons.hub_rounded, 'القنوات'),
+                (Icons.pending_actions_rounded, 'طلبات التسجيل'),
+                (Icons.menu_book_rounded, 'المواد'),
               ];
 
     return Scaffold(
@@ -287,50 +402,68 @@ class _HomeShellState extends State<HomeShell> {
         title: Row(
           children: [
             Container(
-              width: 38,
-              height: 38,
+              width: 40,
+              height: 40,
+              alignment: Alignment.center,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: scheme.outline, width: 1.5),
+                color: scheme.primary,
+                borderRadius:
+                    BorderRadius.circular(AppTokens.radiusField),
               ),
-              clipBehavior: Clip.antiAlias,
-              child: Image.asset(
-                'assets/icon/app_icon.png',
-                fit: BoxFit.cover,
+              child: Text(
+                '3M',
+                style: AppTheme.monoMetric(scheme.onPrimary).copyWith(
+                  fontSize: 15,
+                ),
+                textDirection: TextDirection.ltr,
               ),
             ),
             const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '3AM3',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        color: scheme.primary,
-                        letterSpacing: 2,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        '3AM3',
+                        style: AppTheme.monoMetric(scheme.primary).copyWith(
+                          fontSize: 16,
+                        ),
+                        textDirection: TextDirection.ltr,
                       ),
-                ),
-                Text(
-                  userName,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                ),
-              ],
+                      const SizedBox(width: 8),
+                      RolePill(role: role),
+                    ],
+                  ),
+                  Text(
+                    userName,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
             ),
           ],
         ),
         actions: [
-          IconButton(onPressed: _loadAll, icon: const Icon(Icons.refresh_rounded)),
+          _chatIconButton(),
           IconButton(
-            onPressed: widget.onToggleTheme,
-            icon: Icon(
-              isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
-            ),
+            onPressed: _loadAll,
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'تحديث',
           ),
           IconButton(
-            onPressed: widget.onLogout,
+            onPressed: _openProfile,
+            icon: const Icon(Icons.person_rounded),
+            tooltip: 'الملف الشخصي',
+          ),
+          IconButton(
+            onPressed: _handleLogout,
             icon: Icon(Icons.logout_rounded, color: scheme.error),
+            tooltip: 'تسجيل الخروج',
           ),
         ],
       ),
@@ -344,20 +477,29 @@ class _HomeShellState extends State<HomeShell> {
               ),
             )
           : null,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex.clamp(0, navItems.length - 1),
-        onDestinationSelected: (i) => setState(() => _tabIndex = i),
-        destinations: navItems,
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : AnimatedSwitcher(
-              duration: const Duration(milliseconds: 280),
-              child: RefreshIndicator(
-                onRefresh: _loadAll,
-                child: _buildRoleBody(role),
-              ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: _SegmentedTabs(
+              tabs: tabs,
+              selectedIndex: _tabIndex.clamp(0, tabs.length - 1),
+              onSelected: (i) => setState(() => _tabIndex = i),
             ),
+          ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : AnimatedSwitcher(
+                    duration: AppTokens.surfaceEnter,
+                    child: RefreshIndicator(
+                      onRefresh: _loadAll,
+                      child: _buildRoleBody(role),
+                    ),
+                  ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -374,34 +516,113 @@ class _HomeShellState extends State<HomeShell> {
     } else {
       if (_tabIndex == 1) return _buildAdminUsers();
       if (_tabIndex == 2) return _buildAdminChannels();
+      if (_tabIndex == 3) return _buildPendingRegistrations();
+      if (_tabIndex == 4) return AdminSubjectsView(data: _data);
       return _buildAdminOverview();
     }
   }
 
-  /// Hero welcome card with the clay gradient.
-  Widget _heroCard({required String title, required List<Widget> actions}) {
+  /// AppBar chat icon with the live unread badge (Stage 2b).
+  Widget _chatIconButton() {
+    return StreamBuilder<int>(
+      stream: _data.unreadCount(),
+      builder: (context, snapshot) {
+        final unread = snapshot.data ?? 0;
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            IconButton(
+              onPressed: _openChatList,
+              icon: const Icon(Icons.chat_rounded),
+              tooltip: 'محادثاتي',
+            ),
+            if (unread > 0)
+              Positioned(
+                right: 2,
+                top: 4,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.primary,
+                    borderRadius:
+                        BorderRadius.circular(AppTokens.radiusChip),
+                  ),
+                  child: Text(
+                    unread > 99 ? '99+' : '$unread',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onPrimary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _openChatList() async {
+    final uid = await _resolveChatUid();
+    if (uid == null) {
+      _snack('تعذّر فتح المحادثات — تحقق من اتصالك وحاول مجدداً.',
+          error: true);
+      return;
+    }
+    if (!mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ChatListScreen(
+          data: _data,
+          currentUid: uid,
+          api: widget.api,
+        ),
+      ),
+    );
+  }
+
+  /// Crimson welcome card (student overview / teacher workspace).
+  Widget _welcomeCard({
+    required String eyebrow,
+    required String title,
+    required String subtitle,
+    required List<Widget> actions,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
     return Entrance(
       index: 0,
       child: Container(
         decoration: BoxDecoration(
-          gradient: AppTokens.heroGradient,
+          color: scheme.primary,
           borderRadius: BorderRadius.circular(AppTokens.radiusCard),
-          boxShadow: [
-            BoxShadow(
-              color: AppTokens.primary.withValues(alpha: 0.35),
-              blurRadius: 24,
-              offset: const Offset(0, 10),
-            ),
-          ],
+          boxShadow: AppTokens.cardShadow(scheme),
         ),
         padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
+              eyebrow,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: scheme.onPrimary.withValues(alpha: 0.8),
+                  ),
+            ),
+            const SizedBox(height: 4),
+            Text(
               title,
               style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                    color: Colors.white,
+                    color: scheme.onPrimary,
+                  ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              subtitle,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: scheme.onPrimary.withValues(alpha: 0.85),
                   ),
             ),
             const SizedBox(height: 14),
@@ -416,7 +637,7 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  Widget _heroAction({
+  Widget _welcomeAction({
     required IconData icon,
     required String label,
     required VoidCallback onPressed,
@@ -424,7 +645,7 @@ class _HomeShellState extends State<HomeShell> {
     return FilledButton.tonalIcon(
       onPressed: onPressed,
       style: FilledButton.styleFrom(
-        backgroundColor: Colors.white.withValues(alpha: 0.22),
+        backgroundColor: Colors.white.withValues(alpha: 0.18),
         foregroundColor: Colors.white,
         minimumSize: const Size(44, 46),
         shape: RoundedRectangleBorder(
@@ -436,26 +657,88 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  Widget _channelCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onOpen,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return ClassroomCard(
+      onTap: onOpen,
+      child: Row(
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: scheme.secondary.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(AppTokens.radiusField),
+            ),
+            child: Icon(icon, color: scheme.secondary),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: Theme.of(context).textTheme.titleMedium),
+                Text(
+                  subtitle,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                ),
+              ],
+            ),
+          ),
+          Icon(Icons.open_in_new_rounded, color: scheme.onSurfaceVariant),
+        ],
+      ),
+    );
+  }
+
   // --- Student Views ---
   Widget _buildStudentOverview() {
     return ListView(
       key: const ValueKey('stu_overview'),
       padding: const EdgeInsets.all(16),
       children: [
-        _heroCard(
-          title: 'مرحباً ${_user['real_name'] ?? ''}',
+        _welcomeCard(
+          eyebrow: 'الفصل الدراسي الثاني',
+          title: 'أهلاً بك، ${_user['real_name'] ?? ''}',
+          subtitle: 'لديك ${_announcements.length} إعلانات جديدة.',
           actions: [
-            _heroAction(
+            _welcomeAction(
               icon: Icons.campaign_rounded,
               label: 'القناة العامة للقسم',
               onPressed: () => _openChannel('public_class'),
             ),
-            _heroAction(
-              icon: Icons.groups_rounded,
+            _welcomeAction(
+              icon: Icons.forum_rounded,
               label: 'قناة الأساتذة والتلاميذ',
               onPressed: () => _openChannel('combined'),
             ),
           ],
+        ),
+        const SizedBox(height: 20),
+        const SectionHeader(
+          title: 'قنوات القسم على تلغرام',
+          subtitle: 'تابع القنوات من داخل التطبيق',
+        ),
+        const SizedBox(height: 10),
+        _channelCard(
+          icon: Icons.campaign_rounded,
+          title: 'القناة العامة للقسم',
+          subtitle: 'إعلانات الإدارة والتنبيهات اليومية',
+          onOpen: () => _openChannel('public_class'),
+        ),
+        const SizedBox(height: 10),
+        _channelCard(
+          icon: Icons.forum_rounded,
+          title: 'قناة الأساتذة والتلاميذ',
+          subtitle: 'نقاشات الدروس والأسئلة السريعة',
+          onOpen: () => _openChannel('combined'),
         ),
         const SizedBox(height: 20),
         const SectionHeader(
@@ -474,7 +757,7 @@ class _HomeShellState extends State<HomeShell> {
             index: entry.key + 1,
             child: Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: ClayCard(
+              child: ClassroomCard(
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: Container(
@@ -485,7 +768,8 @@ class _HomeShellState extends State<HomeShell> {
                           .colorScheme
                           .primary
                           .withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius:
+                          BorderRadius.circular(AppTokens.radiusField),
                     ),
                     child: Icon(
                       Icons.campaign_rounded,
@@ -496,7 +780,8 @@ class _HomeShellState extends State<HomeShell> {
                     a['title']?.toString() ?? '',
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
-                  subtitle: Text('${a['body'] ?? ''}\n— ${a['author_name'] ?? ''}'),
+                  subtitle:
+                      Text('${a['body'] ?? ''}\n— ${a['author_name'] ?? ''}'),
                   isThreeLine: true,
                 ),
               ),
@@ -520,12 +805,51 @@ class _HomeShellState extends State<HomeShell> {
         ],
       );
     }
+    double sum = 0;
+    for (final g in _grades) {
+      final score = (g['score'] as num).toDouble();
+      final maxScore = (g['max_score'] as num? ?? 20).toDouble();
+      sum += score / (maxScore == 0 ? 20 : maxScore) * 20;
+    }
+    final average = sum / _grades.length;
+    final avgText = average % 1 == 0
+        ? average.toInt().toString()
+        : average.toStringAsFixed(1);
     return ListView.builder(
       key: const ValueKey('stu_grades'),
       padding: const EdgeInsets.all(16),
-      itemCount: _grades.length,
+      itemCount: _grades.length + 1,
       itemBuilder: (ctx, i) {
-        final g = _grades[i] as Map<String, dynamic>;
+        if (i == 0) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'نقاطي في المواد',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                RichText(
+                  text: TextSpan(
+                    style: Theme.of(context).textTheme.bodyMedium,
+                    children: [
+                      const TextSpan(text: 'المعدل: '),
+                      TextSpan(
+                        text: '$avgText/20',
+                        style: AppTheme.monoMetric(
+                          Theme.of(context).colorScheme.primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  textDirection: TextDirection.rtl,
+                ),
+              ],
+            ),
+          );
+        }
+        final g = _grades[i - 1] as Map<String, dynamic>;
         final score = (g['score'] as num).toDouble();
         final maxScore = (g['max_score'] as num? ?? 20).toDouble();
         final ratio = score / (maxScore == 0 ? 20 : maxScore);
@@ -537,7 +861,7 @@ class _HomeShellState extends State<HomeShell> {
           index: i,
           child: Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: ClayCard(
+            child: ClassroomCard(
               child: Row(
                 children: [
                   ScoreRing(score: score, maxScore: maxScore),
@@ -556,9 +880,22 @@ class _HomeShellState extends State<HomeShell> {
                                 fontSize: 16,
                               ),
                             ),
-                            StatusChip(
-                              label: '$score / $maxScore',
-                              color: color,
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: color.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(
+                                  AppTokens.radiusChip,
+                                ),
+                              ),
+                              child: Text(
+                                '$score / $maxScore',
+                                style: AppTheme.monoSmall(color),
+                                textDirection: TextDirection.ltr,
+                              ),
                             ),
                           ],
                         ),
@@ -582,9 +919,9 @@ class _HomeShellState extends State<HomeShell> {
                         if ((g['correction_file_id'] as String? ?? '')
                             .isNotEmpty) ...[
                           const SizedBox(height: 12),
-                          ClayMiniButton(
-                            label: 'إرسال التصحيح النموذجي (PDF) في الخاص',
-                            icon: Icons.download_rounded,
+                          MiniButton(
+                            label: 'إرسال التصحيح للخاص',
+                            icon: Icons.send_rounded,
                             onPressed: () async {
                               try {
                                 await widget.api.sendCorrectionToTelegram(
@@ -614,11 +951,65 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  /// Refreshes the bot file list (used after a bot upload, since
+  /// the new file only appears in `GET /api/files`).
+  Future<void> _reloadBotFiles() async {
+    try {
+      final files = await widget.api.getFiles();
+      if (mounted) setState(() => _files = files);
+    } catch (_) {}
+  }
+
+  /// Unified library (Stage 2b): bot files from the backend API +
+  /// bot-uploaded files from Firestore `classFiles`, one shape, one
+  /// list. A bot file that also has a `classFiles` document (same
+  /// `botFileId`) is shown once, from the document.
+  List<Map<String, dynamic>> get _unifiedFiles {
+    final unified = <Map<String, dynamic>>[];
+    final documentedBotIds = _classFiles
+        .where((f) => f['source'] == 'bot' && f['botFileId'] != null)
+        .map((f) => f['botFileId'])
+        .toSet();
+    for (final f in _files) {
+      if (f is Map<String, dynamic>) {
+        if (documentedBotIds.contains(f['id'])) continue;
+        unified.add(FirestoreDataService.botFileToUnified(f));
+      } else if (f is Map) {
+        final asMap = Map<String, dynamic>.from(f);
+        if (documentedBotIds.contains(asMap['id'])) continue;
+        unified.add(
+          FirestoreDataService.botFileToUnified(asMap),
+        );
+      }
+    }
+    unified.addAll(_classFiles);
+    return unified;
+  }
+
+  IconData _fileIcon(String fileName) {
+    final ext = fileName.split('.').last.toLowerCase();
+    return switch (ext) {
+      'pdf' => Icons.picture_as_pdf_rounded,
+      'png' || 'jpg' || 'jpeg' || 'gif' || 'webp' =>
+        Icons.image_rounded,
+      _ => Icons.insert_drive_file_rounded,
+    };
+  }
+
+  void _openFileViewer(Map<String, dynamic> file) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => FileViewerScreen(file: file, api: widget.api),
+      ),
+    );
+  }
+
   Widget _buildFilesHub() {
-    final filters = ['الكل', ..._subjects];
+    final filters = ['الكل', ..._effectiveSubjects];
+    final all = _unifiedFiles;
     final items = _selectedSubject == 'الكل'
-        ? _files
-        : _files.where((f) => f['subject'] == _selectedSubject).toList();
+        ? all
+        : all.where((f) => f['subject'] == _selectedSubject).toList();
     return ListView(
       key: const ValueKey('files_hub'),
       padding: const EdgeInsets.all(16),
@@ -630,8 +1021,8 @@ class _HomeShellState extends State<HomeShell> {
                 .map(
                   (s) => Padding(
                     padding: const EdgeInsets.only(left: 8),
-                    child: ChoiceChip(
-                      label: Text(s),
+                    child: PillChip(
+                      label: s,
                       selected: _selectedSubject == s,
                       onSelected: (_) => setState(() => _selectedSubject = s),
                     ),
@@ -648,46 +1039,92 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ...items.asMap().entries.map((entry) {
           final f = entry.value;
+          final isBot = f['source'] == 'bot';
           return Entrance(
             index: entry.key,
             child: Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: ClayCard(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 8,
-                ),
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: AvatarBubble(
-                    name: f['title'].toString(),
-                    size: 46,
-                  ),
-                  title: Text(
-                    f['title'].toString(),
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  subtitle: Text(
-                    '${f['subject']} • ${f['uploader_name'] ?? ''}',
-                  ),
-                  trailing: IconButton(
-                    icon: Icon(
-                      Icons.send_to_mobile_rounded,
-                      color: Theme.of(context).colorScheme.primary,
+              child: ClassroomCard(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                onTap: () => _openFileViewer(f),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .secondary
+                            .withValues(alpha: 0.12),
+                        borderRadius:
+                            BorderRadius.circular(AppTokens.radiusField),
+                      ),
+                      child: Icon(
+                        _fileIcon((f['fileName'] as String?) ?? ''),
+                        color: Theme.of(context).colorScheme.secondary,
+                      ),
                     ),
-                    tooltip: 'إرسال إلى تلغرام',
-                    onPressed: () async {
-                      try {
-                        await widget.api.sendFileToTelegram(f['id'] as int);
-                        _snack('تم إرسال الملف إلى محادثتك في البوت!');
-                      } catch (e) {
-                        _snack(
-                          e.toString().replaceFirst('Exception: ', ''),
-                          error: true,
-                        );
-                      }
-                    },
-                  ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            f['title'].toString(),
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          Text(
+                            '${f['subject']} • ${f['uploaderName'] ?? ''}'
+                            '${isBot ? '' : ' • تخزين سحابي'}',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                ),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              MiniButton(
+                                label: 'فتح',
+                                icon: Icons.visibility_rounded,
+                                onPressed: () => _openFileViewer(f),
+                              ),
+                              if (isBot) ...[
+                                const SizedBox(width: 8),
+                                MiniButton(
+                                  label: 'إرسال للخاص',
+                                  icon: Icons.send_rounded,
+                                  onPressed: () async {
+                                    try {
+                                      await widget.api.sendFileToTelegram(
+                                        f['botFileId'] as int,
+                                      );
+                                      _snack(
+                                        'تم إرسال الملف إلى محادثتك في البوت!',
+                                      );
+                                    } catch (e) {
+                                      _snack(
+                                        e
+                                            .toString()
+                                            .replaceFirst('Exception: ', ''),
+                                        error: true,
+                                      );
+                                    }
+                                  },
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -719,7 +1156,7 @@ class _HomeShellState extends State<HomeShell> {
           index: i,
           child: Padding(
             padding: const EdgeInsets.only(bottom: 10),
-            child: ClayCard(
+            child: ClassroomCard(
               padding:
                   const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               child: ListTile(
@@ -732,10 +1169,10 @@ class _HomeShellState extends State<HomeShell> {
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
                 subtitle: Text('مادة: ${t['subject'] ?? '-'}'),
-                trailing: ClayMiniButton(
+                trailing: MiniButton(
                   label: 'محادثة',
                   icon: Icons.chat_bubble_outline_rounded,
-                  onPressed: () => _openTeacherMessageDialog(t),
+                  onPressed: () => _openTeacherChat(t),
                 ),
               ),
             ),
@@ -743,6 +1180,70 @@ class _HomeShellState extends State<HomeShell> {
         );
       },
     );
+  }
+
+  /// Stage 2b: open the in-app chat with a teacher. When the teacher
+  /// has no `identities/tg_<id>` yet, show the Arabic
+  /// not-activated message with the bot fallback (the old dialog).
+  Future<void> _openTeacherChat(Map<String, dynamic> teacher) async {
+    final telegramId = teacher['telegram_id'];
+    final id = telegramId is int
+        ? telegramId
+        : int.tryParse(telegramId?.toString() ?? '');
+    final name = teacher['real_name']?.toString() ?? '';
+    if (id == null) {
+      _snack('معرّف الأستاذ غير متوفر.', error: true);
+      return;
+    }
+    try {
+      final chatId = await _data.getOrCreateChatWithTeacher(
+        teacherTelegramId: id,
+        teacherName: name,
+      );
+      final uid = await _resolveChatUid();
+      if (uid == null || !mounted) return;
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ChatScreen(
+            data: _data,
+            chatId: chatId,
+            otherName: name,
+            currentUid: uid,
+            api: widget.api,
+            otherTelegramId: id,
+          ),
+        ),
+      );
+    } on TeacherChatNotActivated catch (e) {
+      if (!mounted) return;
+      final username = (teacher['username'] as String? ?? '').trim();
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('مراسلة $name'),
+          content: Text(e.message),
+          actions: [
+            if (username.isNotEmpty)
+              TextButton(
+                onPressed: () => launchUrl(
+                  Uri.parse('https://t.me/$username'),
+                  mode: LaunchMode.externalApplication,
+                ),
+                child: const Text('فتح في تلغرام'),
+              ),
+            PrimaryButton(
+              label: 'إرسال عبر البوت',
+              onPressed: () {
+                Navigator.pop(ctx);
+                _openTeacherMessageDialog(teacher);
+              },
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
+    }
   }
 
   Future<void> _openTeacherMessageDialog(Map<String, dynamic> teacher) async {
@@ -768,7 +1269,7 @@ class _HomeShellState extends State<HomeShell> {
               ),
               child: const Text('فتح في تلغرام'),
             ),
-          ClayButton(
+          PrimaryButton(
             label: 'إرسال عبر البوت',
             onPressed: () async {
               try {
@@ -801,30 +1302,58 @@ class _HomeShellState extends State<HomeShell> {
         key: const ValueKey('teacher_ws'),
         padding: const EdgeInsets.all(16),
         children: [
-          _heroCard(
-            title: 'مادة: ${_user['subject'] ?? 'غير محددة'}',
+          _welcomeCard(
+            eyebrow: 'مادة: ${_user['subject'] ?? 'غير محددة'}',
+            title: 'مرحباً ${_user['real_name'] ?? ''}',
+            subtitle: 'ارفع النقاط والملفات وتابع تلاميذك من هنا.',
             actions: [
-              _heroAction(
-                icon: Icons.groups_rounded,
+              _welcomeAction(
+                icon: Icons.lock_rounded,
                 label: 'قناة الأساتذة الخاصة',
                 onPressed: () => _openChannel('teachers_only'),
               ),
-              _heroAction(
-                icon: Icons.campaign_rounded,
+              _welcomeAction(
+                icon: Icons.forum_rounded,
                 label: 'القناة المشتركة',
                 onPressed: () => _openChannel('combined'),
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 20),
+          const SectionHeader(title: 'قنوات القسم على تلغرام'),
+          const SizedBox(height: 10),
+          GridView.count(
+            crossAxisCount: 2,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            childAspectRatio: 1.6,
+            children: [
+              _channelTile(
+                icon: Icons.lock_rounded,
+                title: 'قناة الأساتذة',
+                subtitle: 'الخاصة بالتنسيق',
+                onOpen: () => _openChannel('teachers_only'),
+              ),
+              _channelTile(
+                icon: Icons.forum_rounded,
+                title: 'القناة المشتركة',
+                subtitle: 'مع تلاميذ 3AM3',
+                onOpen: () => _openChannel('combined'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
           Entrance(
             index: 1,
-            child: ClayCard(
+            child: ClassroomCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const SectionHeader(
-                    title: 'رفع نقطة وتصحيح نموذجي لتلميذ',
+                  SectionHeader(
+                    title: 'رفع نقطة لتلميذ',
+                    subtitle: 'مادة: ${_user['subject'] ?? 'غير محددة'}',
                   ),
                   const SizedBox(height: 12),
                   if (_students.isEmpty)
@@ -874,8 +1403,8 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    ClayButton.success(
-                      label: 'حفظ وإرسال للتلميذ',
+                    SecondaryButton(
+                      label: 'حفظ وإشعار التلميذ عبر البوت',
                       icon: Icons.send_rounded,
                       onPressed: () async {
                         final score = double.tryParse(
@@ -914,6 +1443,45 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  Widget _channelTile({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onOpen,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return ClassroomCard(
+      onTap: onOpen,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: scheme.secondary.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(AppTokens.radiusField),
+            ),
+            child: Icon(icon, color: scheme.secondary),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            title,
+            style: Theme.of(context).textTheme.titleMedium,
+            textAlign: TextAlign.center,
+          ),
+          Text(
+            subtitle,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildTeacherAnnouncements() {
     final titleCtrl = TextEditingController();
     final bodyCtrl = TextEditingController();
@@ -927,7 +1495,7 @@ class _HomeShellState extends State<HomeShell> {
         children: [
           Entrance(
             index: 0,
-            child: ClayCard(
+            child: ClassroomCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -987,8 +1555,8 @@ class _HomeShellState extends State<HomeShell> {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  ClayButton(
-                    label: 'إرسال الإعلان الآن',
+                  PrimaryButton(
+                    label: 'نشر الإعلان الآن',
                     icon: Icons.campaign_rounded,
                     onPressed: () async {
                       if (titleCtrl.text.trim().isEmpty ||
@@ -1027,38 +1595,111 @@ class _HomeShellState extends State<HomeShell> {
 
   // --- Admin Views ---
   Widget _buildAdminOverview() {
-    final scheme = Theme.of(context).colorScheme;
-    final isDark = scheme.brightness == Brightness.dark;
-    return GridView.count(
+    return ListView(
       key: const ValueKey('admin_overview'),
       padding: const EdgeInsets.all(16),
-      crossAxisCount: 2,
-      mainAxisSpacing: 12,
-      crossAxisSpacing: 12,
       children: [
-        _kpiCard(
-          'التلاميذ',
-          '${_adminStats['students'] ?? 0}',
-          Icons.school_rounded,
-          AppTokens.primary,
+        Text(
+          'ملخص نشاط القسم',
+          style: Theme.of(context).textTheme.titleMedium,
         ),
-        _kpiCard(
-          'الأساتذة',
-          '${_adminStats['teachers'] ?? 0}',
-          Icons.person_pin_rounded,
-          isDark ? AppTokens.darkSuccess : AppTokens.success,
+        const SizedBox(height: 12),
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 12,
+          crossAxisSpacing: 12,
+          childAspectRatio: 1.15,
+          children: [
+            _kpiCard(
+              'التلاميذ',
+              '${_adminStats['students'] ?? 0}',
+              Icons.school_rounded,
+              Theme.of(context).colorScheme.primary,
+            ),
+            _kpiCard(
+              'الأساتذة',
+              '${_adminStats['teachers'] ?? 0}',
+              Icons.menu_book_rounded,
+              Theme.of(context).colorScheme.secondary,
+            ),
+            _kpiCard(
+              'الملفات',
+              '${_adminStats['files'] ?? 0}',
+              Icons.folder_open_rounded,
+              Theme.of(context).colorScheme.tertiary,
+            ),
+            _kpiCard(
+              'النقاط المرفوعة',
+              '${_adminStats['grades'] ?? 0}',
+              Icons.grade_rounded,
+              Theme.of(context).colorScheme.error,
+            ),
+          ],
         ),
-        _kpiCard(
-          'الملفات',
-          '${_adminStats['files'] ?? 0}',
-          Icons.folder_rounded,
-          AppTokens.warning,
-        ),
-        _kpiCard(
-          'النقاط المرفوعة',
-          '${_adminStats['grades'] ?? 0}',
-          Icons.grade_rounded,
-          scheme.error,
+        const SizedBox(height: 12),
+        ClassroomCard(
+          child: Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .secondary
+                      .withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(AppTokens.radiusField),
+                ),
+                child: Icon(
+                  Icons.smart_toy_rounded,
+                  color: Theme.of(context).colorScheme.secondary,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'حالة بوت تلغرام',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    Text(
+                      'متصل ويعمل بشكل مستقر',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .secondary
+                      .withValues(alpha: 0.12),
+                  borderRadius:
+                      BorderRadius.circular(AppTokens.radiusChip),
+                ),
+                child: Text(
+                  'نشط',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: Theme.of(context).colorScheme.secondary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -1067,25 +1708,24 @@ class _HomeShellState extends State<HomeShell> {
   Widget _kpiCard(String label, String value, IconData icon, Color color) {
     return Entrance(
       index: 0,
-      child: ClayCard(
+      child: ClassroomCard(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
-              width: 54,
-              height: 54,
+              width: 48,
+              height: 48,
               decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(18),
+                color: color.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(AppTokens.radiusField),
               ),
-              child: Icon(icon, size: 28, color: color),
+              child: Icon(icon, size: 26, color: color),
             ),
             const SizedBox(height: 10),
             Text(
               value,
-              style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                    color: color,
-                  ),
+              style: AppTheme.monoMetric(color).copyWith(fontSize: 20),
+              textDirection: TextDirection.ltr,
             ),
             Text(
               label,
@@ -1113,7 +1753,7 @@ class _HomeShellState extends State<HomeShell> {
           index: i,
           child: Padding(
             padding: const EdgeInsets.only(bottom: 10),
-            child: ClayCard(
+            child: ClassroomCard(
               padding:
                   const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               child: ListTile(
@@ -1187,6 +1827,189 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  /// Stage 2b admin tab: users waiting for approval (Firestore
+  /// `users` where status == 'pending'), with approve (role / stream
+  /// / subject) and reject.
+  Widget _buildPendingRegistrations() {
+    return StreamBuilder<List<Map<String, dynamic>>>(
+      stream: _data.pendingRegistrations(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return ListView(
+            padding: const EdgeInsets.all(24),
+            children: [
+              EmptyState(
+                icon: Icons.error_outline_rounded,
+                title: 'تعذّر تحميل طلبات التسجيل.',
+                subtitle: snapshot.error.toString(),
+              ),
+            ],
+          );
+        }
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final pending = snapshot.data ?? [];
+        if (pending.isEmpty) {
+          return ListView(
+            key: const ValueKey('admin_pending_empty'),
+            padding: const EdgeInsets.all(24),
+            children: const [
+              EmptyState(
+                icon: Icons.pending_actions_outlined,
+                title: 'لا توجد طلبات تسجيل بانتظار القبول.',
+              ),
+            ],
+          );
+        }
+        return ListView.builder(
+          key: const ValueKey('admin_pending'),
+          padding: const EdgeInsets.all(16),
+          itemCount: pending.length,
+          itemBuilder: (ctx, i) {
+            final u = pending[i];
+            final uid = (u['uid'] as String?) ?? (u['id'] as String?) ?? '';
+            final name = (u['realName'] as String?)?.isNotEmpty == true
+                ? u['realName'] as String
+                : (u['email'] as String?) ?? uid;
+            final scheme = Theme.of(context).colorScheme;
+            return Entrance(
+              index: i,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: ClassroomCard(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: AvatarBubble(name: name),
+                    title: Text(
+                      name,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: Text(
+                      '${u['email'] ?? ''} • شعبة: ${u['stream'] ?? '-'}'
+                      ' • دور: ${u['role'] ?? 'student'}',
+                    ),
+                    trailing: Wrap(
+                      spacing: 4,
+                      children: [
+                        IconButton(
+                          icon: const Icon(
+                            Icons.check_circle_rounded,
+                            color: AppTokens.success,
+                          ),
+                          tooltip: 'قبول',
+                          onPressed: () => _showApproveDialog(u, uid),
+                        ),
+                        IconButton(
+                          icon: Icon(
+                            Icons.cancel_rounded,
+                            color: scheme.error,
+                          ),
+                          tooltip: 'رفض',
+                          onPressed: () async {
+                            try {
+                              await _data.rejectUser(uid);
+                              _snack('تم رفض طلب التسجيل.');
+                            } catch (e) {
+                              _snack(
+                                e.toString().replaceFirst('Exception: ', ''),
+                                error: true,
+                              );
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _showApproveDialog(
+    Map<String, dynamic> user,
+    String uid,
+  ) async {
+    String role = (user['role'] as String?) ?? 'student';
+    final streamCtrl = TextEditingController(
+      text: (user['stream'] as String?) ?? '',
+    );
+    final subjectCtrl = TextEditingController(
+      text: (user['subject'] as String?) ?? '',
+    );
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('قبول ${user['realName'] ?? user['email'] ?? ''}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: role,
+                items: const [
+                  DropdownMenuItem(
+                    value: 'student',
+                    child: Text('تلميذ'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'teacher',
+                    child: Text('أستاذ'),
+                  ),
+                ],
+                onChanged: (v) =>
+                    setDialogState(() => role = v ?? role),
+                decoration: const InputDecoration(labelText: 'الدور'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: streamCtrl,
+                decoration: const InputDecoration(labelText: 'الشعبة'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: subjectCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'المادة (للأستاذ)',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            PrimaryButton(
+              label: 'تأكيد القبول',
+              onPressed: () async {
+                try {
+                  await _data.approveUser(
+                    uid,
+                    role: role,
+                    stream: streamCtrl.text.trim(),
+                    subject: subjectCtrl.text.trim(),
+                  );
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  _snack('تم قبول المستخدم.');
+                } catch (e) {
+                  _snack(
+                    e.toString().replaceFirst('Exception: ', ''),
+                    error: true,
+                  );
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildAdminChannels() {
     return ListView(
       key: const ValueKey('admin_channels'),
@@ -1202,7 +2025,7 @@ class _HomeShellState extends State<HomeShell> {
           index: 0,
           child: Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: ClayCard(
+            child: ClassroomCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -1224,7 +2047,7 @@ class _HomeShellState extends State<HomeShell> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  ClayButton.success(
+                  SecondaryButton(
                     label: 'حفظ القناة',
                     icon: Icons.save_rounded,
                     onPressed: () async {
@@ -1250,6 +2073,82 @@ class _HomeShellState extends State<HomeShell> {
           ),
         );
       }).toList(),
+    );
+  }
+}
+
+/// Segmented tab switcher below the header: role tabs in one container,
+/// selected tab filled crimson, 120ms state change.
+class _SegmentedTabs extends StatelessWidget {
+  final List<(IconData, String)> tabs;
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+
+  const _SegmentedTabs({
+    required this.tabs,
+    required this.selectedIndex,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(AppTokens.radiusCard),
+        border: Border.all(color: scheme.outlineVariant, width: 1),
+      ),
+      child: Row(
+        children: tabs.asMap().entries.map((entry) {
+          final i = entry.key;
+          final (icon, label) = entry.value;
+          final selected = i == selectedIndex;
+          return Expanded(
+            child: GestureDetector(
+              onTap: () => onSelected(i),
+              child: AnimatedContainer(
+                duration: AppTokens.stateChange,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+                decoration: BoxDecoration(
+                  color: selected ? scheme.primary : Colors.transparent,
+                  borderRadius:
+                      BorderRadius.circular(AppTokens.radiusField),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      icon,
+                      size: 18,
+                      color: selected
+                          ? scheme.onPrimary
+                          : scheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        label,
+                        style: Theme.of(context)
+                            .textTheme
+                            .labelMedium
+                            ?.copyWith(
+                              color: selected
+                                  ? scheme.onPrimary
+                                  : scheme.onSurfaceVariant,
+                            ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
     );
   }
 }

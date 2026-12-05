@@ -63,6 +63,14 @@ android {
             }
         }
     }
+
+    // v3.0: the google_sign_in_android plugin's own Java source crashes
+    // Android Lint (lintVitalAnalyzeRelease: List.removeLast()
+    // NoSuchMethodError in the lint JavaDoc parser on JDK 17). Release
+    // builds skip lint; `flutter analyze` still covers Dart.
+    lint {
+        checkReleaseBuilds = false
+    }
 }
 
 kotlin {
