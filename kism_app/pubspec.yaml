@@ -1,0 +1,39 @@
+name: kism_app
+description: 3AM3 — تطبيق تسيير القسم (تصميم 3AM3 Aqua v3.1)
+publish_to: 'none'
+version: 3.1.0+5
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  http: ^1.2.2
+  file_picker: ^13.4.0
+  shared_preferences: ^2.3.2
+  url_launcher: ^6.3.1
+  google_fonts: ^6.2.1
+  google_sign_in: ^6.2.1
+  firebase_core: ^3.0.0
+  firebase_auth: ^5.0.0
+  cloud_firestore: ^5.0.0
+  cupertino_icons: ^1.0.8
+  pdfx: ^2.11.1
+  path_provider: ^2.1.6
+  share_plus: ^13.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  firebase_auth_mocks: ^0.14.0
+  fake_cloud_firestore: ^3.1.0
+  mock_exceptions: ^0.8.2
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon/app_icon.png

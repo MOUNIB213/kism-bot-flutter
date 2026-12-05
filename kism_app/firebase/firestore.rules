@@ -1,0 +1,159 @@
+rules_version = '2';
+
+// قواعد Firestore لتطبيق 3AM3 v3.0
+// عقد المرحلة 1: users (uid, email, realName, role, stream, subject, status)
+// ومجموعات المرحلة 2: identities, streams, chats (+ messages), classFiles.
+// كل شيء غير مذكور هنا مرفوض افتراضياً.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // هل المستخدم الحالي أدمن؟ (يقرأ دوره من مستند users الخاص به)
+    function isAdmin() {
+      return request.auth != null
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // ملفات المستخدمين
+    match /users/{uid} {
+      // القراءة: المالك أو الأدمن
+      allow read: if request.auth != null
+        && (request.auth.uid == uid || isAdmin());
+      // القراءة: الأستاذ يرى ملفات التلاميذ فقط (لائحة تلاميذه)
+      allow read: if request.auth != null
+        && resource.data.role == 'student'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher';
+      // الإنشاء: المالك فقط، وبحالة pending (بانتظار موافقة الأدمن)
+      allow create: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource.data.status == 'pending';
+      // تحديث حقول الملف الشخصي (realName/stream/subject): المالك فقط،
+      // دون المساس بالحالة أو الدور
+      allow update: if request.auth != null
+        && request.auth.uid == uid
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'role']);
+      // تغيير الحالة أو الدور: الأدمن فقط
+      allow update: if isAdmin();
+    }
+
+    // ربط حساب تلغرام بحساب Firebase (firebaseUid == uid الحالي)
+    match /identities/{docId} {
+      // القراءة: أي مستخدم مصادق عليه (بما فيه المجهول)
+      allow read: if request.auth != null;
+      // الإنشاء/التحديث: فقط عندما يطابق firebaseUid معرّف المتصل
+      allow create, update: if request.auth != null
+        && request.resource.data.firebaseUid == request.auth.uid;
+    }
+
+    // الشعب وموادها: {name, subjects: [string]}
+    match /streams/{streamId} {
+      // القراءة: أي مستخدم مصادق عليه
+      allow read: if request.auth != null;
+      // الكتابة: الأدمن فقط
+      allow write: if isAdmin();
+    }
+
+    // مكتبة الملفات الموحدة: {title, subject, category, uploaderName, uploaderUid, source, ...}
+    match /classFiles/{docId} {
+      // القراءة: أي مستخدم مصادق عليه
+      allow read: if request.auth != null;
+      // الإنشاء: أي مستخدم مصادق عليه، بشرط أن يكون الرافع هو نفسه
+      allow create: if request.auth != null
+        && request.resource.data.uploaderUid == request.auth.uid;
+      // الحذف: الرافع نفسه أو الأدمن
+      allow delete: if request.auth != null
+        && (request.auth.uid == resource.data.uploaderUid || isAdmin());
+    }
+
+    // محادثات الأساتذة: {participantUids: [string], participantKeys: [string], lastMessage, updatedAt}
+    match /chats/{chatId} {
+      // القراءة: المشاركون فقط
+      allow read: if request.auth != null
+        && request.auth.uid in resource.data.participantUids;
+      // الإنشاء: فقط إذا كان المنشئ ضمن المشاركين
+      allow create: if request.auth != null
+        && request.auth.uid in request.resource.data.participantUids;
+
+      // رسائل المحادثة: {senderUid, senderName, text, createdAt, readBy: [string]}
+      match /messages/{msgId} {
+        // القراءة: مشاركو المحادثة فقط
+        allow read: if request.auth != null
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids;
+        // الإنشاء: المرسل نفسه ويكون مشاركاً في المحادثة
+        allow create: if request.auth != null
+          && request.resource.data.senderUid == request.auth.uid
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids;
+        // التحديث: المشاركون فقط، ولتعديل قائمة readBy حصراً
+        allow update: if request.auth != null
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy']);
+      }
+    }
+
+    // النقاط (v3.1): {studentUid, studentName, subject, stream, examTitle,
+    // score, teacherUid, teacherName, correctionBotFileId, correctionFileName, createdAt}
+    match /grades/{gradeId} {
+      // القراءة: التلميذ صاحب النقطة، أو الأستاذ الذي رفعها، أو الأدمن
+      allow read: if request.auth != null
+        && (resource.data.studentUid == request.auth.uid
+          || resource.data.teacherUid == request.auth.uid
+          || isAdmin());
+      // الإنشاء: أستاذ أو أدمن، ويكون teacherUid هو نفسه
+      allow create: if request.auth != null
+        && request.resource.data.teacherUid == request.auth.uid
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['teacher', 'admin'];
+      // التحديث/الحذف: الأستاذ الذي رفعها أو الأدمن
+      allow update, delete: if request.auth != null
+        && (resource.data.teacherUid == request.auth.uid || isAdmin());
+    }
+
+    // الإعلانات (v3.1): {title, body, authorUid, authorName, target, stream, createdAt}
+    match /announcements/{announcementId} {
+      // القراءة: أي مستخدم مصادق عليه
+      allow read: if request.auth != null;
+      // الإنشاء: أستاذ أو أدمن
+      allow create: if request.auth != null
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['teacher', 'admin'];
+      // التحديث/الحذف: الكاتب نفسه أو الأدمن
+      allow update, delete: if request.auth != null
+        && (resource.data.authorUid == request.auth.uid || isAdmin());
+    }
+
+    // دليل الأساتذة (v3.1): {name, subject, stream, firebaseUid, telegramId, createdAt}
+    match /teachers/{teacherId} {
+      // القراءة: أي مستخدم مصادق عليه
+      allow read: if request.auth != null;
+      // الإنشاء: الأدمن، أو الأستاذ نفسه (مزامنة ذاتية: يربط
+      // الدليل بمعرّفه، firebaseUid == uid الحالي)
+      allow create: if isAdmin()
+        || (request.auth != null
+          && request.resource.data.firebaseUid == request.auth.uid);
+      // التحديث: الأدمن، أو الأستاذ صاحب البطاقة
+      allow update: if isAdmin()
+        || (request.auth != null
+          && resource.data.firebaseUid == request.auth.uid);
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // إعدادات القنوات (v3.1): config/channels
+    // {publicTitle, publicInvite, teachersTitle, teachersInvite}
+    match /config/{docId} {
+      // القراءة: أي مستخدم مصادق عليه
+      allow read: if request.auth != null;
+      // الكتابة: الأدمن فقط
+      allow write: if isAdmin();
+    }
+
+    // إشعارات الملفات للأدمن (v3.1): {fileId, fileTitle, fromUid,
+    // fromName, type ('request'|'report'), message, createdAt, read}
+    match /fileNotifications/{notificationId} {
+      // الإنشاء: أي مستخدم مصادق عليه، ويكون المُرسل هو نفسه
+      allow create: if request.auth != null
+        && request.resource.data.fromUid == request.auth.uid;
+      // القراءة والتحديث (تعليم كمقروء): الأدمن فقط
+      allow read, update: if isAdmin();
+      // الحذف: ممنوع
+      allow delete: if false;
+    }
+  }
+}
