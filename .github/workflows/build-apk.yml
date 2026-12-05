@@ -51,22 +51,22 @@ jobs:
         working-directory: kism_app
         run: |
           if [ -n "${{ secrets.FIREBASE_API_KEY }}" ] && [ -n "${{ secrets.FIREBASE_AUTH_DOMAIN }}" ] && [ -n "${{ secrets.FIREBASE_PROJECT_ID }}" ] && [ -n "${{ secrets.FIREBASE_STORAGE_BUCKET }}" ] && [ -n "${{ secrets.FIREBASE_MESSAGING_SENDER_ID }}" ] && [ -n "${{ secrets.FIREBASE_APP_ID }}" ]; then
-            cat > lib/config/firebase_options.dart <<'EOF'
-            // 3AM3 — Firebase configuration (written by CI from secrets).
-            // Never commit real keys; this file is generated at build time.
-            class FirebaseOptionsConfig {
-              FirebaseOptionsConfig._();
-
-              static const apiKey = '${{ secrets.FIREBASE_API_KEY }}';
-              static const authDomain = '${{ secrets.FIREBASE_AUTH_DOMAIN }}';
-              static const projectId = '${{ secrets.FIREBASE_PROJECT_ID }}';
-              static const storageBucket = '${{ secrets.FIREBASE_STORAGE_BUCKET }}';
-              static const messagingSenderId = '${{ secrets.FIREBASE_MESSAGING_SENDER_ID }}';
-              static const appId = '${{ secrets.FIREBASE_APP_ID }}';
-
-              static bool get isConfigured => !apiKey.startsWith('PASTE_YOUR');
-            }
-            EOF
+            {
+              echo '// 3AM3 — Firebase configuration (written by CI from secrets).'
+              echo '// Never commit real keys; this file is generated at build time.'
+              echo 'class FirebaseOptionsConfig {'
+              echo '  FirebaseOptionsConfig._();'
+              echo ''
+              echo "  static const apiKey = '${{ secrets.FIREBASE_API_KEY }}';"
+              echo "  static const authDomain = '${{ secrets.FIREBASE_AUTH_DOMAIN }}';"
+              echo "  static const projectId = '${{ secrets.FIREBASE_PROJECT_ID }}';"
+              echo "  static const storageBucket = '${{ secrets.FIREBASE_STORAGE_BUCKET }}';"
+              echo "  static const messagingSenderId = '${{ secrets.FIREBASE_MESSAGING_SENDER_ID }}';"
+              echo "  static const appId = '${{ secrets.FIREBASE_APP_ID }}';"
+              echo ''
+              echo "  static bool get isConfigured => !apiKey.startsWith('PASTE_YOUR');"
+              echo '}'
+            } > lib/config/firebase_options.dart
             echo "Firebase config written from secrets."
           else
             echo "Firebase secrets incomplete or missing — building in stub mode (Telegram login only)."
