@@ -1,9 +1,9 @@
-// 3AM3 — shared clay widget tests.
+// 3AM3 — shared classroom widget tests (v3.0).
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:kism_app/theme/app_theme.dart';
-import 'package:kism_app/widgets/clay_widgets.dart';
+import 'package:kism_app/widgets/classroom_widgets.dart';
 
 void main() {
   setUpAll(() {
@@ -18,18 +18,18 @@ void main() {
     );
   }
 
-  testWidgets('ClayCard renders its child', (tester) async {
+  testWidgets('ClassroomCard renders its child', (tester) async {
     await tester.pumpWidget(
-      wrap(const ClayCard(child: Text('بطاقة اختبار'))),
+      wrap(const ClassroomCard(child: Text('بطاقة اختبار'))),
     );
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.text('بطاقة اختبار'), findsOneWidget);
   });
 
-  testWidgets('ClayButton shows label and fires onPressed', (tester) async {
+  testWidgets('PrimaryButton shows label and fires onPressed', (tester) async {
     var pressed = false;
     await tester.pumpWidget(
-      wrap(ClayButton(
+      wrap(PrimaryButton(
         label: 'اضغط هنا',
         onPressed: () => pressed = true,
       )),
@@ -40,21 +40,48 @@ void main() {
     expect(pressed, isTrue);
   });
 
-  testWidgets('ClayButton is disabled without onPressed', (tester) async {
+  testWidgets('SecondaryButton shows label and fires onPressed',
+      (tester) async {
+    var pressed = false;
     await tester.pumpWidget(
-      wrap(const ClayButton(label: 'معطّل')),
+      wrap(SecondaryButton(
+        label: 'ثانوي',
+        onPressed: () => pressed = true,
+      )),
     );
-    final opacity = tester.widget<AnimatedOpacity>(
-      find.byType(AnimatedOpacity),
-    );
-    expect(opacity.opacity, lessThan(1.0));
+    await tester.tap(find.text('ثانوي'));
+    await tester.pump();
+    expect(pressed, isTrue);
   });
 
-  testWidgets('StatusChip shows label with its color dot', (tester) async {
+  testWidgets('PillChip shows label and toggles', (tester) async {
+    var selected = false;
     await tester.pumpWidget(
-      wrap(const StatusChip(label: 'ممتاز', color: Color(0xFF10B981))),
+      wrap(PillChip(
+        label: 'الكل',
+        selected: false,
+        onSelected: (v) => selected = v,
+      )),
     );
-    expect(find.text('ممتاز'), findsOneWidget);
+    expect(find.text('الكل'), findsOneWidget);
+    await tester.tap(find.text('الكل'));
+    await tester.pump();
+    expect(selected, isTrue);
+  });
+
+  testWidgets('RolePill shows the Arabic role label', (tester) async {
+    await tester.pumpWidget(
+      wrap(const Column(
+        children: [
+          RolePill(role: 'student'),
+          RolePill(role: 'teacher'),
+          RolePill(role: 'admin'),
+        ],
+      )),
+    );
+    expect(find.text('التلميذ'), findsOneWidget);
+    expect(find.text('الأستاذ'), findsOneWidget);
+    expect(find.text('الأدمن'), findsOneWidget);
   });
 
   testWidgets('Entrance reveals its child after the stagger delay',
@@ -71,7 +98,7 @@ void main() {
     expect(fades.first.opacity.value, 1.0);
   });
 
-  testWidgets('ScoreRing shows the score value', (tester) async {
+  testWidgets('ScoreRing shows the score value in mono', (tester) async {
     await tester.pumpWidget(
       wrap(const ScoreRing(score: 15, maxScore: 20)),
     );
@@ -88,5 +115,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.text('لا توجد ملفات'), findsOneWidget);
     expect(find.byIcon(Icons.folder_outlined), findsOneWidget);
+  });
+
+  testWidgets('GoogleGIcon renders the vector G mark', (tester) async {
+    await tester.pumpWidget(
+      wrap(const GoogleGIcon(size: 20)),
+    );
+    expect(find.byType(GoogleGIcon), findsOneWidget);
+    expect(find.byType(CustomPaint), findsWidgets);
   });
 }
