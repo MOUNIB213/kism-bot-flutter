@@ -38,6 +38,11 @@ class AdminSubjectsView extends StatefulWidget {
 }
 
 class _AdminSubjectsViewState extends State<AdminSubjectsView> {
+  /// Sync-pending: true while a stream/subject write is in flight
+  /// against the backend; the list shows a progress bar and the
+  /// success overlay appears only after a 2xx.
+  bool _busy = false;
+
   void _snack(String msg, {bool error = false}) {
     final scheme = Theme.of(context).colorScheme;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -50,11 +55,15 @@ class _AdminSubjectsViewState extends State<AdminSubjectsView> {
   }
 
   Future<void> _run(Future<void> Function() fn, String okMsg) async {
+    if (_busy) return;
+    setState(() => _busy = true);
     try {
       await fn();
       if (mounted) showSuccessOverlay(context, message: okMsg);
     } catch (e) {
       _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -168,6 +177,11 @@ class _AdminSubjectsViewState extends State<AdminSubjectsView> {
           key: const ValueKey('admin_subjects'),
           padding: const EdgeInsets.all(16),
           children: [
+            if (_busy)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: LinearProgressIndicator(),
+              ),
             PrimaryButton(
               label: 'إنشاء شعبة جديدة',
               icon: Icons.add_rounded,
@@ -210,8 +224,7 @@ class _AdminSubjectsViewState extends State<AdminSubjectsView> {
                             IconButton(
                               icon: const Icon(Icons.add_rounded),
                               tooltip: 'إضافة مادة',
-                              onPressed: () =>
-                                  _askAddSubject(streamId, name),
+                              onPressed: () => _askAddSubject(streamId, name),
                             ),
                             IconButton(
                               icon: Icon(
@@ -219,8 +232,7 @@ class _AdminSubjectsViewState extends State<AdminSubjectsView> {
                                 color: Theme.of(context).colorScheme.error,
                               ),
                               tooltip: 'حذف الشعبة',
-                              onPressed: () =>
-                                  _askDeleteStream(streamId, name),
+                              onPressed: () => _askDeleteStream(streamId, name),
                             ),
                           ],
                         ),

@@ -30,23 +30,57 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import 'api_service.dart';
 import 'firebase_auth_service.dart';
 
 /// Shared plumbing for the content services: injected Firestore /
 /// Auth, uid / role / display-name resolution, doc helpers and the
 /// in-memory timestamp sort used everywhere (no composite indexes).
+///
+/// Ecosystem v4: Firestore is a READ-ONLY projection for the client.
+/// Every write in this file goes through the central backend
+/// ([KismApiService] `/api/v1/...`, Firebase ID-token auth) and
+/// counts as done ONLY on HTTP 2xx — a backend failure throws
+/// [ApiException] and the caller shows the error and keeps the
+/// user's input. When no backend is wired ([backend] is null) the
+/// write throws a clear error instead of touching Firestore.
 class FirestoreContentBase {
   FirestoreContentBase({
     FirebaseFirestore? firestore,
     FirebaseAuth? auth,
     FirebaseAuthService? authService,
+    KismApiService? backend,
   })  : _firestoreOverride = firestore,
         _authOverride = auth,
-        _authService = authService;
+        _authService = authService,
+        _backend = backend;
 
   final FirebaseFirestore? _firestoreOverride;
   final FirebaseAuth? _authOverride;
   final FirebaseAuthService? _authService;
+  final KismApiService? _backend;
+
+  /// The backend client, or throws a clear Arabic error when the
+  /// service was constructed without one. Never falls back to a
+  /// direct Firestore write.
+  KismApiService _requireBackend() {
+    final backend = _backend;
+    if (backend == null) {
+      throw Exception('الخادم المركزي غير مربوط — لا يمكن حفظ التعديلات.');
+    }
+    return backend;
+  }
+
+  /// The id the backend returned for a created document (`id` or
+  /// `chatId`). Throws when it is missing: a write with no id is
+  /// NOT a success and must never be shown as one.
+  static String _createdId(Map<String, dynamic> data) {
+    final id = (data['id'] ?? data['chatId'])?.toString() ?? '';
+    if (id.isEmpty) {
+      throw Exception('لم يُرجع الخادم معرّف العنصر الجديد.');
+    }
+    return id;
+  }
 
   FirebaseFirestore? get _firestore {
     try {
@@ -96,8 +130,7 @@ class FirestoreContentBase {
     final cachedRole = _authService?.currentEmailUser?['role'] as String?;
     if (cachedRole != null && cachedRole.isNotEmpty) return cachedRole;
     try {
-      final doc =
-          await _firestore?.collection('users').doc(uid).get();
+      final doc = await _firestore?.collection('users').doc(uid).get();
       final role = (doc?.data()?['role'] as String?)?.trim();
       if (role != null && role.isNotEmpty) return role;
     } catch (_) {}
@@ -105,8 +138,7 @@ class FirestoreContentBase {
   }
 
   /// True when the caller is an admin (same resolution as [_roleOf]).
-  Future<bool> _isAdmin(String uid) async =>
-      await _roleOf(uid) == 'admin';
+  Future<bool> _isAdmin(String uid) async => await _roleOf(uid) == 'admin';
 
   Future<void> _requireAdmin() async {
     final uid = _requireUid();
@@ -126,21 +158,6 @@ class FirestoreContentBase {
     if (!await _isTeacherOrAdmin(uid)) {
       throw Exception('هذه العملية للأساتذة والأدمن فقط.');
     }
-  }
-
-  /// Display name of the current user: cached email profile first,
-  /// then the `users` document, then a generic fallback.
-  Future<String> _currentDisplayName(String uid) async {
-    final cached = _authService?.currentEmailUser;
-    final name = (cached?['realName'] as String?)?.trim();
-    if (name != null && name.isNotEmpty) return name;
-    try {
-      final doc =
-          await _firestore?.collection('users').doc(uid).get();
-      final docName = (doc?.data()?['realName'] as String?)?.trim();
-      if (docName != null && docName.isNotEmpty) return docName;
-    } catch (_) {}
-    return 'مستخدم';
   }
 
   static List<Map<String, dynamic>> _docsWithId(
@@ -191,6 +208,7 @@ class GradesService extends FirestoreContentBase {
     super.firestore,
     super.auth,
     super.authService,
+    super.backend,
   });
 
   /// Live grades visible to the caller, newest first:
@@ -218,10 +236,13 @@ class GradesService extends FirestoreContentBase {
         );
   }
 
-  /// Posts a grade for a student. Teacher/admin only; the stored
-  /// `teacherUid` is always the caller's uid. The correction file
+  /// Posts a grade for a student. Teacher/admin only.
+  /// Ecosystem v4: the write goes through the backend
+  /// (POST /api/v1/grades) — the server derives `teacherUid` /
+  /// `teacherName` from the Firebase ID token. The correction file
   /// itself stays in the bot's private channel — only its bot file
-  /// id / name are stored here. Returns the new document id.
+  /// id / name are sent. Returns the new document id, only after
+  /// the backend answers 2xx.
   Future<String> addGrade({
     required String studentUid,
     required String studentName,
@@ -233,7 +254,7 @@ class GradesService extends FirestoreContentBase {
     String? correctionFileName,
   }) async {
     await _requireTeacherOrAdmin();
-    final uid = _requireUid();
+    _requireUid();
     if (studentUid.trim().isEmpty) {
       throw Exception('اختر التلميذ أولاً.');
     }
@@ -246,24 +267,33 @@ class GradesService extends FirestoreContentBase {
     if (score < 0 || score > 20) {
       throw Exception('النقطة يجب أن تكون بين 0 و 20.');
     }
-    final teacherName = await _currentDisplayName(uid);
-    final ref = await _requireFirestore().collection('grades').add({
-      'studentUid': studentUid.trim(),
-      'studentName': studentName.trim(),
+    final studentUserId = int.tryParse(studentUid.trim());
+    final data = await _requireBackend().backendCreateGrade({
+      // Gap-1 fix: the pre-fix body (studentUid/studentName/stream/
+      // examTitle/correctionBotFileId/correctionFileName) was a 422
+      // — the backend's GradeCreate has no such fields (it requires
+      // a student id, `exam_title`, and string correction fields).
+      // The app identifies the student by the `users` projection doc
+      // id (a backend user id, int-as-string) or a Firebase uid;
+      // the server resolves either to a Student row. `studentName`
+      // / `stream` are not backend fields and are dropped here.
+      if (studentUserId != null) 'studentUserId': studentUserId,
+      if (studentUserId == null) 'studentUid': studentUid.trim(),
       'subject': subject.trim(),
-      'stream': stream.trim(),
-      'examTitle': examTitle.trim(),
+      'exam_title': examTitle.trim(),
       'score': score,
-      'teacherUid': uid,
-      'teacherName': teacherName,
-      'correctionBotFileId': correctionBotFileId,
-      'correctionFileName': correctionFileName?.trim(),
-      'createdAt': FieldValue.serverTimestamp(),
+      'max_score': 20,
+      if (correctionBotFileId != null)
+        'correction_file_id': correctionBotFileId.toString(),
+      if (correctionFileName?.trim().isNotEmpty == true)
+        'correction_title': correctionFileName!.trim(),
     });
-    return ref.id;
+    return FirestoreContentBase._createdId(data);
   }
 
-  /// Deletes a grade. Only the teacher who posted it or an admin.
+  /// Deletes a grade. Only the teacher who posted it or an admin
+  /// (checked against the read-only projection first, then enforced
+  /// by the backend — DELETE /api/v1/grades/{id}).
   Future<void> deleteGrade(String id) async {
     final uid = _requireUid();
     final db = _requireFirestore();
@@ -276,7 +306,7 @@ class GradesService extends FirestoreContentBase {
     if (!isOwner && !await _isAdmin(uid)) {
       throw Exception('لا يمكنك حذف نقطة لم ترفعها.');
     }
-    await db.collection('grades').doc(id).delete();
+    await _requireBackend().backendDeleteGrade(id);
   }
 }
 
@@ -290,6 +320,7 @@ class AnnouncementsService extends FirestoreContentBase {
     super.firestore,
     super.auth,
     super.authService,
+    super.backend,
   });
 
   /// Live announcements for any authenticated user, newest first.
@@ -304,7 +335,10 @@ class AnnouncementsService extends FirestoreContentBase {
 
   /// Posts an announcement. Teacher/admin only. [target] is 'all'
   /// or a stream name; [stream] carries the stream name when the
-  /// target is a specific stream. Returns the new document id.
+  /// target is a specific stream. Ecosystem v4: the write goes
+  /// through the backend (POST /api/v1/announcements) — the server
+  /// derives `authorUid` / `authorName` from the Firebase ID token.
+  /// Returns the new document id, only after the backend answers 2xx.
   Future<String> postAnnouncement({
     required String title,
     required String body,
@@ -312,7 +346,7 @@ class AnnouncementsService extends FirestoreContentBase {
     String? stream,
   }) async {
     await _requireTeacherOrAdmin();
-    final uid = _requireUid();
+    _requireUid();
     if (title.trim().isEmpty) {
       throw Exception('أدخل عنوان الإعلان.');
     }
@@ -323,21 +357,18 @@ class AnnouncementsService extends FirestoreContentBase {
     if (cleanTarget.isEmpty) {
       throw Exception('اختر مستلمي الإعلان.');
     }
-    final authorName = await _currentDisplayName(uid);
-    final ref =
-        await _requireFirestore().collection('announcements').add({
+    final data = await _requireBackend().backendCreateAnnouncement({
       'title': title.trim(),
       'body': body.trim(),
-      'authorUid': uid,
-      'authorName': authorName,
       'target': cleanTarget,
       'stream': stream?.trim().isEmpty == true ? null : stream?.trim(),
-      'createdAt': FieldValue.serverTimestamp(),
     });
-    return ref.id;
+    return FirestoreContentBase._createdId(data);
   }
 
-  /// Deletes an announcement. Only its author or an admin.
+  /// Deletes an announcement. Only its author or an admin (checked
+  /// against the read-only projection first, then enforced by the
+  /// backend — DELETE /api/v1/announcements/{id}).
   Future<void> deleteAnnouncement(String id) async {
     final uid = _requireUid();
     final db = _requireFirestore();
@@ -350,7 +381,7 @@ class AnnouncementsService extends FirestoreContentBase {
     if (!isAuthor && !await _isAdmin(uid)) {
       throw Exception('لا يمكنك حذف إعلان لم تنشره.');
     }
-    await db.collection('announcements').doc(id).delete();
+    await _requireBackend().backendDeleteAnnouncement(id);
   }
 }
 
@@ -366,6 +397,7 @@ class TeachersService extends FirestoreContentBase {
     super.firestore,
     super.auth,
     super.authService,
+    super.backend,
   });
 
   /// Live teachers list, alphabetical by name (in memory).
@@ -375,15 +407,19 @@ class TeachersService extends FirestoreContentBase {
     return db.collection('teachers').snapshots().map((snap) {
       final teachers = FirestoreContentBase._docsWithId(snap);
       teachers.sort(
-        (a, b) => (a['name'] as String? ?? '')
-            .compareTo(b['name'] as String? ?? ''),
+        (a, b) =>
+            (a['name'] as String? ?? '').compareTo(b['name'] as String? ?? ''),
       );
       return teachers;
     });
   }
 
-  /// Adds a teacher to the directory. Admin only. Returns the new
-  /// document id.
+  /// Adds a teacher to the directory. Admin only. Ecosystem v4:
+  /// POST /api/v1/teachers/sync — the plain POST /teachers requires
+  /// a backend `user_id` the admin never has (gap-1 fix: the old
+  /// body was a 422); sync upserts by name + subject (+ stream),
+  /// which is exactly what the admin enters. Returns the new
+  /// document id, only after the backend answers 2xx.
   Future<String> addTeacher({
     required String name,
     required String subject,
@@ -397,21 +433,20 @@ class TeachersService extends FirestoreContentBase {
     if (subject.trim().isEmpty) {
       throw Exception('أدخل مادة الأستاذ.');
     }
-    final ref = await _requireFirestore().collection('teachers').add({
+    final data = await _requireBackend().backendSyncTeacher({
       'name': name.trim(),
       'subject': subject.trim(),
       'stream': stream?.trim().isEmpty == true ? null : stream?.trim(),
-      'firebaseUid': null,
       'telegramId': telegramId,
-      'createdAt': FieldValue.serverTimestamp(),
     });
-    return ref.id;
+    return FirestoreContentBase._createdId(data);
   }
 
-  /// Removes a teacher from the directory. Admin only.
+  /// Removes a teacher from the directory. Admin only. Ecosystem
+  /// v4: DELETE /api/v1/teachers/{id}.
   Future<void> removeTeacher(String id) async {
     await _requireAdmin();
-    await _requireFirestore().collection('teachers').doc(id).delete();
+    await _requireBackend().backendDeleteTeacher(id);
   }
 
   /// Keeps the teachers directory self-maintaining: when a teacher
@@ -419,6 +454,9 @@ class TeachersService extends FirestoreContentBase {
   /// Firebase uid when the admin already added them by Telegram id),
   /// so students can always open an in-app chat with them.
   /// Teacher/admin only; the caller's own uid is always stored.
+  /// Ecosystem v4: POST /api/v1/teachers/sync — the server does the
+  /// upsert (by uid, then by Telegram id); the client no longer
+  /// queries and writes the `teachers` collection directly.
   Future<void> syncSelfTeacher({
     required String name,
     required String subject,
@@ -426,50 +464,16 @@ class TeachersService extends FirestoreContentBase {
     int? telegramId,
   }) async {
     await _requireTeacherOrAdmin();
-    final uid = _requireUid();
-    final db = _requireFirestore();
+    _requireUid();
     final cleanName = name.trim();
     final cleanSubject = subject.trim();
     if (cleanName.isEmpty) throw Exception('أدخل اسم الأستاذ.');
     if (cleanSubject.isEmpty) throw Exception('أدخل مادة الأستاذ.');
-    final byUid = await db
-        .collection('teachers')
-        .where('firebaseUid', isEqualTo: uid)
-        .limit(1)
-        .get();
-    if (byUid.docs.isNotEmpty) {
-      await byUid.docs.first.reference.set({
-        'name': cleanName,
-        'subject': cleanSubject,
-        'stream': stream?.trim(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-      return;
-    }
-    if (telegramId != null) {
-      final byTg = await db
-          .collection('teachers')
-          .where('telegramId', isEqualTo: telegramId)
-          .limit(1)
-          .get();
-      if (byTg.docs.isNotEmpty) {
-        await byTg.docs.first.reference.set({
-          'firebaseUid': uid,
-          'name': cleanName,
-          'subject': cleanSubject,
-          'stream': stream?.trim(),
-          'updatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-        return;
-      }
-    }
-    await db.collection('teachers').add({
+    await _requireBackend().backendSyncTeacher({
       'name': cleanName,
       'subject': cleanSubject,
       'stream': stream?.trim(),
-      'firebaseUid': uid,
       'telegramId': telegramId,
-      'createdAt': FieldValue.serverTimestamp(),
     });
   }
 }
@@ -485,6 +489,7 @@ class AdminStatsService extends FirestoreContentBase {
     super.firestore,
     super.auth,
     super.authService,
+    super.backend,
   });
 
   Future<Map<String, int>> getOverview() async {
@@ -529,6 +534,7 @@ class ChannelsConfigService extends FirestoreContentBase {
     super.firestore,
     super.auth,
     super.authService,
+    super.backend,
   });
 
   static const String _docId = 'channels';
@@ -545,7 +551,7 @@ class ChannelsConfigService extends FirestoreContentBase {
   }
 
   /// Saves the channel config (merge, so unknown fields survive).
-  /// Admin only.
+  /// Admin only. Ecosystem v4: POST /api/v1/config/channels.
   Future<void> saveChannels({
     required String publicTitle,
     required String publicInvite,
@@ -553,14 +559,11 @@ class ChannelsConfigService extends FirestoreContentBase {
     required String teachersInvite,
   }) async {
     await _requireAdmin();
-    await _requireFirestore()
-        .collection('config')
-        .doc(_docId)
-        .set({
+    await _requireBackend().backendSaveChannels({
       'publicTitle': publicTitle.trim(),
       'publicInvite': publicInvite.trim(),
       'teachersTitle': teachersTitle.trim(),
       'teachersInvite': teachersInvite.trim(),
-    }, SetOptions(merge: true));
+    });
   }
 }

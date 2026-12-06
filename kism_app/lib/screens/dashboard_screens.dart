@@ -51,18 +51,25 @@ class _HomeShellState extends State<HomeShell> {
   late final FirestoreDataService _data =
       FirestoreDataService(authService: _firebase, api: widget.api);
   late final GradesService _gradesSvc =
-      GradesService(authService: _firebase);
+      GradesService(authService: _firebase, backend: widget.api);
   late final AnnouncementsService _announcementsSvc =
-      AnnouncementsService(authService: _firebase);
+      AnnouncementsService(authService: _firebase, backend: widget.api);
   late final TeachersService _teachersSvc =
-      TeachersService(authService: _firebase);
+      TeachersService(authService: _firebase, backend: widget.api);
   late final AdminStatsService _statsSvc =
-      AdminStatsService(authService: _firebase);
+      AdminStatsService(authService: _firebase, backend: widget.api);
   late final ChannelsConfigService _channelsSvc =
-      ChannelsConfigService(authService: _firebase);
+      ChannelsConfigService(authService: _firebase, backend: widget.api);
   late final FileNotificationsService _notifications =
-      FileNotificationsService(authService: _firebase);
+      FileNotificationsService(api: widget.api);
   bool _loading = true;
+
+  /// True after a write failed with a transport error (backend
+  /// unreachable): the banner below the tabs tells the user that
+  /// edits will not save until the connection is back. Cleared by
+  /// the next successful write ([_success]) or a successful manual
+  /// retry. Driven by real failures only — never by a probe.
+  bool _backendDegraded = false;
   int _tabIndex = 0;
   Map<String, dynamic> _user = {};
   Map<String, dynamic> _channels = {};
@@ -126,9 +133,8 @@ class _HomeShellState extends State<HomeShell> {
     if (stream.isEmpty) return;
     for (final s in _streams) {
       if ((s['name'] as String?) == stream) {
-        final subjects = ((s['subjects'] as List?) ?? [])
-            .map((e) => e.toString())
-            .toList();
+        final subjects =
+            ((s['subjects'] as List?) ?? []).map((e) => e.toString()).toList();
         if (mounted) setState(() => _streamSubjects = subjects);
         return;
       }
@@ -219,8 +225,7 @@ class _HomeShellState extends State<HomeShell> {
           if (!mounted) return;
           setState(() {
             _adminUsers = users;
-            _students =
-                users.where((u) => u['role'] == 'student').toList();
+            _students = users.where((u) => u['role'] == 'student').toList();
           });
         },
         onError: (_) {},
@@ -271,7 +276,8 @@ class _HomeShellState extends State<HomeShell> {
         }
       }
     } catch (e) {
-      if (mounted) _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
+      if (mounted)
+        _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -288,10 +294,72 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  /// Animated success confirmation (v3.1 success overlay).
+  /// Error path for every write in this shell: shows the error
+  /// (the input stays untouched — callers only clear/pop after
+  /// success) and, when the backend itself is unreachable
+  /// ([ApiException.isOffline]), raises the degraded banner so the
+  /// user knows edits will not save until the connection is back.
+  void _handleWriteError(Object e) {
+    if (e is ApiException && e.isOffline) {
+      if (mounted) setState(() => _backendDegraded = true);
+    }
+    _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
+  }
+
+  /// Animated success confirmation (v3.1 success overlay). Shown
+  /// ONLY after the backend answered 2xx (every caller awaits the
+  /// write first). Also clears the degraded banner: a write just
+  /// succeeded, so the backend is reachable again.
   void _success(String msg) {
     if (!mounted) return;
+    setState(() => _backendDegraded = false);
     unawaited(showSuccessOverlay(context, message: msg));
+  }
+
+  /// Manual retry from the degraded banner: probes the backend
+  /// health endpoint. A healthy answer clears the banner; anything
+  /// else leaves it up with an error note.
+  Future<void> _retryBackend() async {
+    final ok = await widget.api.checkBackendHealth();
+    if (!mounted) return;
+    if (ok) {
+      setState(() => _backendDegraded = false);
+      _snack('عاد الاتصال بالخادم المركزي.');
+    } else {
+      _snack('الخادم المركزي ما زال غير متاح.', error: true);
+    }
+  }
+
+  /// Slim offline/degraded banner, shown under the tabs while the
+  /// backend is unreachable. Reads keep working from the Firestore
+  /// projection; writes fail loudly instead of pretending success.
+  Widget _backendDegradedBanner() {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: scheme.error.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(AppTokens.radiusField),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.cloud_off_rounded, color: scheme.error, size: 20),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'الخادم المركزي غير متاح حالياً — لن تُحفظ التعديلات حتى عودة الاتصال.',
+              ),
+            ),
+            TextButton(
+              onPressed: _retryBackend,
+              child: const Text('إعادة المحاولة'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _handleLogout() async {
@@ -348,7 +416,7 @@ class _HomeShellState extends State<HomeShell> {
                 if (ctx.mounted) Navigator.pop(ctx);
                 _success('تم حفظ اسمك الحقيقي بنجاح!');
               } catch (e) {
-                _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
+                _handleWriteError(e);
               }
             },
           ),
@@ -450,7 +518,7 @@ class _HomeShellState extends State<HomeShell> {
                     if (ctx.mounted) Navigator.pop(ctx);
                     _success('تم رفع الملف بنجاح!');
                   } catch (e) {
-                    _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
+                    _handleWriteError(e);
                   }
                 },
               ),
@@ -501,8 +569,7 @@ class _HomeShellState extends State<HomeShell> {
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: scheme.primary,
-                borderRadius:
-                    BorderRadius.circular(AppTokens.radiusField),
+                borderRadius: BorderRadius.circular(AppTokens.radiusField),
               ),
               child: Text(
                 '3M',
@@ -582,6 +649,7 @@ class _HomeShellState extends State<HomeShell> {
               onSelected: (i) => setState(() => _tabIndex = i),
             ),
           ),
+          if (_backendDegraded) _backendDegradedBanner(),
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
@@ -669,8 +737,7 @@ class _HomeShellState extends State<HomeShell> {
                   ),
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.primary,
-                    borderRadius:
-                        BorderRadius.circular(AppTokens.radiusChip),
+                    borderRadius: BorderRadius.circular(AppTokens.radiusChip),
                   ),
                   child: Text(
                     unread > 99 ? '99+' : '$unread',
@@ -691,8 +758,7 @@ class _HomeShellState extends State<HomeShell> {
   Future<void> _openChatList() async {
     final uid = await _resolveChatUid();
     if (uid == null) {
-      _snack('تعذّر فتح المحادثات — تحقق من اتصالك وحاول مجدداً.',
-          error: true);
+      _snack('تعذّر فتح المحادثات — تحقق من اتصالك وحاول مجدداً.', error: true);
       return;
     }
     if (!mounted) return;
@@ -1023,9 +1089,8 @@ class _HomeShellState extends State<HomeShell> {
                         Text(
                           g['examTitle'].toString(),
                           style: TextStyle(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant,
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
                           ),
                         ),
                         const SizedBox(height: 10),
@@ -1044,15 +1109,14 @@ class _HomeShellState extends State<HomeShell> {
                             icon: Icons.picture_as_pdf_rounded,
                             onPressed: () => _openFileViewer({
                               'id': 'corr_${g['id']}',
-                              'title':
-                                  'تصحيح: ${g['examTitle'] ?? ''}',
+                              'title': 'تصحيح: ${g['examTitle'] ?? ''}',
                               'subject': g['subject'] ?? '',
                               'uploaderName': g['teacherName'] ?? '',
                               'source': 'bot',
                               'botFileId': g['correctionBotFileId'],
                               'fileName':
-                                  (g['correctionFileName'] as String?)
-                                      ?? 'correction.pdf',
+                                  (g['correctionFileName'] as String?) ??
+                                      'correction.pdf',
                             }),
                           ),
                         ],
@@ -1072,8 +1136,7 @@ class _HomeShellState extends State<HomeShell> {
     final ext = fileName.split('.').last.toLowerCase();
     return switch (ext) {
       'pdf' => Icons.picture_as_pdf_rounded,
-      'png' || 'jpg' || 'jpeg' || 'gif' || 'webp' =>
-        Icons.image_rounded,
+      'png' || 'jpg' || 'jpeg' || 'gif' || 'webp' => Icons.image_rounded,
       _ => Icons.insert_drive_file_rounded,
     };
   }
@@ -1162,14 +1225,12 @@ class _HomeShellState extends State<HomeShell> {
                           ),
                           Text(
                             '${f['subject']} • ${f['uploaderName'] ?? ''}',
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                                ),
+                            style:
+                                Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
+                                    ),
                           ),
                           const SizedBox(height: 8),
                           Row(
@@ -1217,8 +1278,7 @@ class _HomeShellState extends State<HomeShell> {
           child: Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: ClassroomCard(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               child: ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: AvatarBubble(
@@ -1262,8 +1322,7 @@ class _HomeShellState extends State<HomeShell> {
             ? telegramId
             : int.tryParse(telegramId?.toString() ?? '');
         if (id == null) {
-          _snack('الأستاذ لم يفعّل المحادثة داخل التطبيق بعد.',
-              error: true);
+          _snack('الأستاذ لم يفعّل المحادثة داخل التطبيق بعد.', error: true);
           return;
         }
         chatId = await _data.getOrCreateChatWithTeacher(
@@ -1300,7 +1359,7 @@ class _HomeShellState extends State<HomeShell> {
         ),
       );
     } catch (e) {
-      _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
+      _handleWriteError(e);
     }
   }
 
@@ -1311,6 +1370,10 @@ class _HomeShellState extends State<HomeShell> {
     String? selectedStudentUid =
         _students.isNotEmpty ? _students.first['id'] as String? : null;
     PlatformFile? corrFile;
+    // Sync-pending: true while the correction upload + backend grade
+    // write are in flight; the button shows its spinner and the
+    // form stays untouched until the backend answers 2xx.
+    bool saving = false;
 
     return StatefulBuilder(
       builder: (ctx, setLocal) => ListView(
@@ -1421,58 +1484,62 @@ class _HomeShellState extends State<HomeShell> {
                     SecondaryButton(
                       label: 'حفظ النقطة',
                       icon: Icons.save_rounded,
-                      onPressed: () async {
-                        final score = double.tryParse(
-                          scoreCtrl.text.replaceAll(',', '.'),
-                        );
-                        if (selectedStudentUid == null ||
-                            examCtrl.text.trim().isEmpty ||
-                            score == null) {
-                          _snack('أكمل بيانات النقطة بشكل صحيح.', error: true);
-                          return;
-                        }
-                        try {
-                          // v3.1: the correction file (if any) is
-                          // uploaded to the file pipe first; only its
-                          // bot file id is stored on the grade.
-                          int? corrBotId;
-                          String? corrName;
-                          if (corrFile != null) {
-                            final docId = await _data.uploadViaBot(
-                              title:
-                                  'تصحيح: ${examCtrl.text.trim()}',
-                              subject: (_user['subject'] as String?) ?? '',
-                              file: corrFile!,
-                            );
-                            if (docId != null) {
-                              corrBotId =
-                                  await _data.classFileBotFileId(docId);
-                            }
-                            corrName = corrFile!.name;
-                          }
-                          final student = _students.firstWhere(
-                            (s) => s['id'] == selectedStudentUid,
-                            orElse: () => <String, dynamic>{},
-                          );
-                          await _gradesSvc.addGrade(
-                            studentUid: selectedStudentUid!,
-                            studentName:
-                                (student['realName'] as String?) ?? '',
-                            subject: (_user['subject'] as String?) ?? '',
-                            stream: (student['stream'] as String?) ?? '',
-                            examTitle: examCtrl.text.trim(),
-                            score: score,
-                            correctionBotFileId: corrBotId,
-                            correctionFileName: corrName,
-                          );
-                          _success('تم حفظ النقطة بنجاح!');
-                        } catch (e) {
-                          _snack(
-                            e.toString().replaceFirst('Exception: ', ''),
-                            error: true,
-                          );
-                        }
-                      },
+                      isLoading: saving,
+                      onPressed: saving
+                          ? null
+                          : () async {
+                              final score = double.tryParse(
+                                scoreCtrl.text.replaceAll(',', '.'),
+                              );
+                              if (selectedStudentUid == null ||
+                                  examCtrl.text.trim().isEmpty ||
+                                  score == null) {
+                                _snack('أكمل بيانات النقطة بشكل صحيح.',
+                                    error: true);
+                                return;
+                              }
+                              setLocal(() => saving = true);
+                              try {
+                                // v3.1: the correction file (if any) is
+                                // uploaded to the file pipe first; only its
+                                // bot file id is stored on the grade.
+                                int? corrBotId;
+                                String? corrName;
+                                if (corrFile != null) {
+                                  final docId = await _data.uploadViaBot(
+                                    title: 'تصحيح: ${examCtrl.text.trim()}',
+                                    subject:
+                                        (_user['subject'] as String?) ?? '',
+                                    file: corrFile!,
+                                  );
+                                  if (docId != null) {
+                                    corrBotId =
+                                        await _data.classFileBotFileId(docId);
+                                  }
+                                  corrName = corrFile!.name;
+                                }
+                                final student = _students.firstWhere(
+                                  (s) => s['id'] == selectedStudentUid,
+                                  orElse: () => <String, dynamic>{},
+                                );
+                                await _gradesSvc.addGrade(
+                                  studentUid: selectedStudentUid!,
+                                  studentName:
+                                      (student['realName'] as String?) ?? '',
+                                  subject: (_user['subject'] as String?) ?? '',
+                                  stream: (student['stream'] as String?) ?? '',
+                                  examTitle: examCtrl.text.trim(),
+                                  score: score,
+                                  correctionBotFileId: corrBotId,
+                                  correctionFileName: corrName,
+                                );
+                                _success('تم حفظ النقطة بنجاح!');
+                              } catch (e) {
+                                _handleWriteError(e);
+                              } finally {
+                                setLocal(() => saving = false);
+                              }
+                            },
                     ),
                   ],
                 ],
@@ -1527,6 +1594,8 @@ class _HomeShellState extends State<HomeShell> {
     final titleCtrl = TextEditingController();
     final bodyCtrl = TextEditingController();
     String mode = 'all';
+    // Sync-pending: true while the backend publish is in flight.
+    bool publishing = false;
 
     return StatefulBuilder(
       builder: (ctx, setLocal) => ListView(
@@ -1574,33 +1643,36 @@ class _HomeShellState extends State<HomeShell> {
                   PrimaryButton(
                     label: 'نشر الإعلان الآن',
                     icon: Icons.campaign_rounded,
-                    onPressed: () async {
-                      if (titleCtrl.text.trim().isEmpty ||
-                          bodyCtrl.text.trim().isEmpty) {
-                        return;
-                      }
-                      try {
-                        // v3.1: announcements live in Firestore;
-                        // per-student targeting is gone — 'all' or
-                        // the teacher's own stream.
-                        await _announcementsSvc.postAnnouncement(
-                          title: titleCtrl.text.trim(),
-                          body: bodyCtrl.text.trim(),
-                          target: mode == 'all'
-                              ? 'all'
-                              : ((_user['stream'] as String?) ?? 'all'),
-                          stream: mode == 'all'
-                              ? null
-                              : (_user['stream'] as String?),
-                        );
-                        _success('تم نشر الإعلان بنجاح!');
-                      } catch (e) {
-                        _snack(
-                          e.toString().replaceFirst('Exception: ', ''),
-                          error: true,
-                        );
-                      }
-                    },
+                    isLoading: publishing,
+                    onPressed: publishing
+                        ? null
+                        : () async {
+                            if (titleCtrl.text.trim().isEmpty ||
+                                bodyCtrl.text.trim().isEmpty) {
+                              return;
+                            }
+                            setLocal(() => publishing = true);
+                            try {
+                              // v3.1: announcements live in Firestore;
+                              // per-student targeting is gone — 'all' or
+                              // the teacher's own stream.
+                              await _announcementsSvc.postAnnouncement(
+                                title: titleCtrl.text.trim(),
+                                body: bodyCtrl.text.trim(),
+                                target: mode == 'all'
+                                    ? 'all'
+                                    : ((_user['stream'] as String?) ?? 'all'),
+                                stream: mode == 'all'
+                                    ? null
+                                    : (_user['stream'] as String?),
+                              );
+                              _success('تم نشر الإعلان بنجاح!');
+                            } catch (e) {
+                              _handleWriteError(e);
+                            } finally {
+                              setLocal(() => publishing = false);
+                            }
+                          },
                   ),
                 ],
               ),
@@ -1688,9 +1760,8 @@ class _HomeShellState extends State<HomeShell> {
                     Text(
                       'اضغط لعرض طلبات التسجيل',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant,
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
                           ),
                     ),
                   ],
@@ -1706,8 +1777,7 @@ class _HomeShellState extends State<HomeShell> {
                       .colorScheme
                       .secondary
                       .withValues(alpha: 0.12),
-                  borderRadius:
-                      BorderRadius.circular(AppTokens.radiusChip),
+                  borderRadius: BorderRadius.circular(AppTokens.radiusChip),
                 ),
                 child: Text(
                   '${_adminStats['pending'] ?? 0}',
@@ -1781,17 +1851,15 @@ class _HomeShellState extends State<HomeShell> {
         final isBanned = u['status'] == 'banned';
         final isTeacher = u['role'] == 'teacher';
         final scheme = Theme.of(context).colorScheme;
-        final displayName =
-            (u['realName'] as String?)?.isNotEmpty == true
-                ? u['realName'] as String
-                : ((u['email'] as String?) ?? uid);
+        final displayName = (u['realName'] as String?)?.isNotEmpty == true
+            ? u['realName'] as String
+            : ((u['email'] as String?) ?? uid);
         return Entrance(
           index: i,
           child: Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: ClassroomCard(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               child: ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: AvatarBubble(name: displayName),
@@ -1813,9 +1881,8 @@ class _HomeShellState extends State<HomeShell> {
                               : Icons.workspace_premium_rounded,
                           color: scheme.primary,
                         ),
-                        tooltip: isTeacher
-                            ? 'تحويل إلى تلميذ'
-                            : 'تحويل إلى أستاذ',
+                        tooltip:
+                            isTeacher ? 'تحويل إلى تلميذ' : 'تحويل إلى أستاذ',
                         onPressed: () async {
                           try {
                             await _data.setUserRole(
@@ -1829,10 +1896,7 @@ class _HomeShellState extends State<HomeShell> {
                             );
                             _success('تم تحديث دور المستخدم.');
                           } catch (e) {
-                            _snack(
-                              e.toString().replaceFirst('Exception: ', ''),
-                              error: true,
-                            );
+                            _handleWriteError(e);
                           }
                         },
                       ),
@@ -1842,9 +1906,7 @@ class _HomeShellState extends State<HomeShell> {
                           isBanned
                               ? Icons.check_circle_rounded
                               : Icons.block_rounded,
-                          color: isBanned
-                              ? AppTokens.success
-                              : scheme.error,
+                          color: isBanned ? AppTokens.success : scheme.error,
                         ),
                         tooltip: isBanned ? 'رفع الحظر' : 'حظر',
                         onPressed: () async {
@@ -1854,15 +1916,10 @@ class _HomeShellState extends State<HomeShell> {
                               isBanned ? 'ok' : 'banned',
                             );
                             _success(
-                              isBanned
-                                  ? 'تم رفع الحظر.'
-                                  : 'تم حظر المستخدم.',
+                              isBanned ? 'تم رفع الحظر.' : 'تم حظر المستخدم.',
                             );
                           } catch (e) {
-                            _snack(
-                              e.toString().replaceFirst('Exception: ', ''),
-                              error: true,
-                            );
+                            _handleWriteError(e);
                           }
                         },
                       ),
@@ -1964,10 +2021,7 @@ class _HomeShellState extends State<HomeShell> {
                               await _data.rejectUser(uid);
                               _success('تم رفض طلب التسجيل.');
                             } catch (e) {
-                              _snack(
-                                e.toString().replaceFirst('Exception: ', ''),
-                                error: true,
-                              );
+                              _handleWriteError(e);
                             }
                           },
                         ),
@@ -2014,8 +2068,7 @@ class _HomeShellState extends State<HomeShell> {
                     child: Text('أستاذ'),
                   ),
                 ],
-                onChanged: (v) =>
-                    setDialogState(() => role = v ?? role),
+                onChanged: (v) => setDialogState(() => role = v ?? role),
                 decoration: const InputDecoration(labelText: 'الدور'),
               ),
               const SizedBox(height: 10),
@@ -2046,10 +2099,7 @@ class _HomeShellState extends State<HomeShell> {
                   if (ctx.mounted) Navigator.pop(ctx);
                   _success('تم قبول المستخدم.');
                 } catch (e) {
-                  _snack(
-                    e.toString().replaceFirst('Exception: ', ''),
-                    error: true,
-                  );
+                  _handleWriteError(e);
                 }
               },
             ),
@@ -2132,10 +2182,7 @@ class _HomeShellState extends State<HomeShell> {
                       );
                       _success('تم حفظ إعدادات القنوات!');
                     } catch (e) {
-                      _snack(
-                        e.toString().replaceFirst('Exception: ', ''),
-                        error: true,
-                      );
+                      _handleWriteError(e);
                     }
                   },
                 ),
@@ -2185,8 +2232,7 @@ class _SegmentedTabs extends StatelessWidget {
                     const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
                 decoration: BoxDecoration(
                   color: selected ? scheme.primary : Colors.transparent,
-                  borderRadius:
-                      BorderRadius.circular(AppTokens.radiusField),
+                  borderRadius: BorderRadius.circular(AppTokens.radiusField),
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -2194,22 +2240,19 @@ class _SegmentedTabs extends StatelessWidget {
                     Icon(
                       icon,
                       size: 18,
-                      color: selected
-                          ? scheme.onPrimary
-                          : scheme.onSurfaceVariant,
+                      color:
+                          selected ? scheme.onPrimary : scheme.onSurfaceVariant,
                     ),
                     const SizedBox(width: 4),
                     Flexible(
                       child: Text(
                         label,
-                        style: Theme.of(context)
-                            .textTheme
-                            .labelMedium
-                            ?.copyWith(
-                              color: selected
-                                  ? scheme.onPrimary
-                                  : scheme.onSurfaceVariant,
-                            ),
+                        style:
+                            Theme.of(context).textTheme.labelMedium?.copyWith(
+                                  color: selected
+                                      ? scheme.onPrimary
+                                      : scheme.onSurfaceVariant,
+                                ),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),

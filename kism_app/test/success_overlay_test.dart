@@ -65,8 +65,7 @@ void main() {
     expect(find.text('تم بنجاح'), findsNothing);
   });
 
-  testWidgets('overlay renders in dark mode with bright aqua',
-      (tester) async {
+  testWidgets('overlay renders in dark mode with bright aqua', (tester) async {
     await tester.pumpWidget(
       wrap(
         Builder(

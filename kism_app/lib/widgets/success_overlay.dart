@@ -113,9 +113,7 @@ class _SuccessOverlayState extends State<SuccessOverlay>
     // screen the user navigated to in the meantime, and never pop
     // the root route when the widget is used without a dialog.
     final route = ModalRoute.of(context);
-    if (route != null &&
-        route.isCurrent &&
-        Navigator.of(context).canPop()) {
+    if (route != null && route.isCurrent && Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     }
   }

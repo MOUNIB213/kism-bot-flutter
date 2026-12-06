@@ -1,47 +1,194 @@
 name: Build 3AM3 Android APK
 
+# 3AM3 / KISM ecosystem — CI for v4 (ecosystem-v4).
+#
+# What this workflow does, in order:
+#   1. Secret-leak guard — fails if a secret-looking file is tracked in git
+#      (DATABASE_GUIDE.md, *.keystore, key.properties, service-account JSON).
+#   2. Python checks — py_compile kism.bot (+ backend/ when it exists).
+#   3. Python tests — backend/tests + bot client tests, ONLY when those
+#      directories exist (hashFiles guards), so this workflow does not fail
+#      before the backend track lands.
+#   4. Flutter — dart format check, flutter analyze, flutter test (125 tests
+#      in v3.1.0), Firestore rules tests ONLY when the rules-test setup exists.
+#   5. Release APK build with a plain-shell retry loop (up to 3 attempts)
+#      around `flutter build apk --release`. This exists because CI run #21
+#      (v3.1.0) failed with Maven Central 429 Too Many Requests while Gradle
+#      resolved kotlin-gradle-plugins-bom 2.2.20 — a transient registry
+#      outage, not a code failure. A retry is cheaper than a human re-run.
+#      Gradle cache (actions/cache) is also enabled for the same reason.
+#   6. Artifact upload — name: 3am3-app-release-apk.
+#
+# SIGNING — READ THIS BEFORE DISTRIBUTING AN APK FROM CI:
+#   The release keystore comes ONLY from the four GitHub Secrets
+#   KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD.
+#   When any of them is missing, this workflow still builds, but the APK is
+#   signed with the DEBUG key (fallback in
+#   kism_app/android/app/build.gradle.kts) and the job is marked with a
+#   loud warning. A debug-signed APK MUST NOT be distributed as an update
+#   to users who installed the release-signed app — Android will refuse
+#   the install (signature mismatch) and, worse, a debug-signed build must
+#   never be presented as a release. As of 2026-12-05 the four signing
+#   secrets are KNOWN-WRONG (CI run #19 failed at :app:packageRelease with
+#   "keystore password was incorrect"); the user must re-set all four from
+#   the fresh keystore backup before any release APK from CI can be
+#   trusted. See DEPLOYMENT_GUIDE.md ("GitHub Secrets").
+#
+# FIREBASE CONFIG — same pattern: the six FIREBASE_* secrets are injected
+# at build time into lib/config/firebase_options.dart (never committed).
+# When they are absent the app builds in stub mode (Telegram login only).
+#
+# WHAT THIS WORKFLOW CANNOT PROVE HERE: this file was only YAML-parsed in
+# the worktree (see commit message). GitHub Actions itself, the Gradle
+# build, the APK, Postgres, Render and Firebase were NOT run or tested
+# here. CI is UNVERIFIED until the user pushes and a run goes green.
+
 on:
   push:
-    branches: [ "main" ]
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # ------------------------------------------------------------------
+      # 0. Secret-leak guard. Never let a credential file reach the repo.
+      # ------------------------------------------------------------------
+      - name: Guard — fail if secret files are tracked
+        run: |
+          set -eu
+          LEAKED=""
+          for pattern in "DATABASE_GUIDE.md" "*.keystore" "key.properties" "*service-account*.json" "*service_account*.json" "*.pem" ".env"; do
+            if git ls-files -- "$pattern" | grep -q .; then
+              echo "::error::Secret-looking file tracked in git: $pattern"
+              git ls-files -- "$pattern"
+              LEAKED=1
+            fi
+          done
+          if [ -n "$LEAKED" ]; then
+            echo "::error::Remove the files above from git history before pushing. See SECURITY_AUDIT.md."
+            exit 1
+          fi
+          echo "Secret-leak guard passed: no DATABASE_GUIDE.md / keystore / key.properties / service-account JSON tracked."
+
+      # ------------------------------------------------------------------
+      # 1. Python — syntax-check the bot and (when it exists) the backend.
+      # ------------------------------------------------------------------
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python syntax check (bot + backend when present)
+        run: |
+          set -eu
+          python3 -m py_compile kism.bot
+          echo "kism.bot compiles."
+          if [ -d backend ]; then
+            python3 -m py_compile $(find backend -name '*.py' -not -path '*/__pycache__/*')
+            echo "backend/ compiles."
+          else
+            echo "backend/ not present in this checkout — skipping (v4 backend track not yet merged)."
+          fi
+
+      - name: Python dependency audit (pip-audit, advisory only)
+        run: |
+          pip install --quiet pip-audit || echo "::warning::pip-audit install failed — audit skipped, not fatal."
+          if command -v pip-audit >/dev/null 2>&1; then
+            pip-audit -r requirements.txt || echo "::warning::pip-audit reported findings in requirements.txt — see log."
+            if [ -f backend/requirements.txt ]; then
+              pip-audit -r backend/requirements.txt || echo "::warning::pip-audit reported findings in backend/requirements.txt — see log."
+            fi
+          fi
+
+      # ------------------------------------------------------------------
+      # 2. Python tests — run ONLY when the test dirs exist, so this
+      #    workflow stays green before the backend/bot-test tracks land.
+      # ------------------------------------------------------------------
+      - name: Python tests — backend (only if backend/tests exists)
+        if: hashFiles('backend/tests/**') != ''
+        run: |
+          set -eu
+          pip install --quiet -r backend/requirements.txt
+          pip install --quiet pytest
+          python3 -m pytest backend/tests -q
+
+      - name: Python tests — bot client tests (only if tests/ exists)
+        if: hashFiles('tests/**') != ''
+        run: |
+          set -eu
+          pip install --quiet -r requirements.txt
+          pip install --quiet pytest
+          python3 -m pytest tests -q
+
+      # ------------------------------------------------------------------
+      # 3. Flutter toolchain: Java 17 + stable Flutter + Gradle cache.
+      #    The Gradle cache exists to cut Maven Central traffic after the
+      #    run #21 429 failure (fewer resolutions = fewer chances to hit
+      #    a rate limit), and the retry loop below covers what remains.
+      # ------------------------------------------------------------------
       - uses: actions/setup-java@v4
         with:
           distribution: zulu
-          java-version: '17'
+          java-version: "17"
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+
+      - name: Gradle cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('kism_app/android/gradle/wrapper/gradle-wrapper.properties', 'kism_app/pubspec.lock') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
       - name: Regenerate launcher icons from app logo
         working-directory: kism_app
         run: |
           pip install --quiet pillow
           python3 -c 'from PIL import Image; icon=Image.open("assets/icon/app_icon.png").convert("RGBA"); [icon.resize((sz,sz),Image.LANCZOS).save(f"android/app/src/main/res/mipmap-{dp}/ic_launcher.png") for dp,sz in [("mdpi",48),("hdpi",72),("xhdpi",96),("xxhdpi",144),("xxxhdpi",192)] if __import__("os").path.isdir(f"android/app/src/main/res/mipmap-{dp}")]'
+
+      # ------------------------------------------------------------------
+      # 4. Signing keystore from secrets (optional — see header comment).
+      #    KNOWN STATE 2026-12-05: the four signing secrets are WRONG
+      #    (run #19: "keystore password was incorrect"). Until the user
+      #    re-sets them, any APK from CI is debug-signed. The build
+      #    records which case happened so nobody mistakes one for the other.
+      # ------------------------------------------------------------------
       - name: Restore release keystore from secrets (optional)
-        # Secrets (set in repo Settings > Secrets and variables > Actions):
-        #   KEYSTORE_BASE64  — base64 of android/app/release.keystore
-        #   KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
+        # Secrets (repo Settings > Secrets and variables > Actions):
+        #   KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
         # When absent, the build falls back to the debug key (see
-        # kism_app/android/app/build.gradle.kts).
+        # kism_app/android/app/build.gradle.kts) — see header comment.
         working-directory: kism_app
         run: |
-          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ] && [ -n "${{ secrets.KEYSTORE_PASSWORD }}" ] && [ -n "${{ secrets.KEY_ALIAS }}" ] && [ -n "${{ secrets.KEY_PASSWORD }}" ]; then
             echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > android/app/release.keystore
             printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=release.keystore\n' \
               "${{ secrets.KEYSTORE_PASSWORD }}" \
               "${{ secrets.KEY_PASSWORD }}" \
               "${{ secrets.KEY_ALIAS }}" > android/key.properties
+            echo "RELEASE_SIGNED=true" >> "$GITHUB_ENV"
             echo "Release keystore restored from secrets."
           else
-            echo "No KEYSTORE_BASE64 secret — building with the debug key fallback."
+            echo "RELEASE_SIGNED=false" >> "$GITHUB_ENV"
+            echo "::warning::No complete signing secrets — this APK will be DEBUG-signed and MUST NOT be distributed as a release update. Re-set KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD (currently known-wrong since run #19)."
           fi
+
       - name: Write Firebase config from secrets (optional)
-        # Secrets (set in repo Settings > Secrets and variables > Actions):
+        # Secrets (repo Settings > Secrets and variables > Actions):
         #   FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN, FIREBASE_PROJECT_ID,
         #   FIREBASE_STORAGE_BUCKET, FIREBASE_MESSAGING_SENDER_ID, FIREBASE_APP_ID
         # When all six are set, the real config is written into
@@ -69,16 +216,72 @@ jobs:
             } > lib/config/firebase_options.dart
             echo "Firebase config written from secrets."
           else
-            echo "Firebase secrets incomplete or missing — building in stub mode (Telegram login only)."
+            echo "::warning::Firebase secrets incomplete or missing — building in stub mode (Telegram login only)."
           fi
-      - name: Get packages, Analyze & Build Release APK
+
+      # ------------------------------------------------------------------
+      # 5. Flutter static checks + tests.
+      # ------------------------------------------------------------------
+      - name: Flutter pub get
+        working-directory: kism_app
+        run: flutter pub get
+
+      - name: Dart format check
+        working-directory: kism_app
+        run: dart format --output=none --set-exit-if-changed lib test
+
+      - name: Flutter analyze
+        working-directory: kism_app
+        run: flutter analyze --no-fatal-infos lib
+
+      - name: Flutter test
+        working-directory: kism_app
+        run: flutter test
+
+      # ------------------------------------------------------------------
+      # 6. Firestore rules tests — only when the rules-test setup exists
+      #    (firebase.json + kism_app/firebase/test, @firebase/rules-unit-
+      #    testing). Until that track lands this step is skipped, not failed.
+      # ------------------------------------------------------------------
+      - name: Firestore rules tests (only if rules-test setup exists)
+        if: hashFiles('firebase.json') != '' && hashFiles('kism_app/firebase/test/**') != ''
+        run: |
+          set -eu
+          npm install -g firebase-tools
+          cd kism_app/firebase
+          npm ci || npm install
+          npm test
+
+      # ------------------------------------------------------------------
+      # 7. Release APK build, with retry for transient registry failures.
+      #    CI run #21 failed with Maven Central 429 resolving
+      #    kotlin-gradle-plugins-bom 2.2.20. Retry up to 3 attempts with
+      #    a 60s back-off; a persistent failure still fails the job.
+      #    Plain shell loop — no third-party retry action required.
+      # ------------------------------------------------------------------
+      - name: Build release APK (retry up to 3 attempts for transient 429s)
         working-directory: kism_app
         run: |
-          flutter pub get
-          flutter analyze --no-fatal-infos lib
-          flutter build apk --release
+          set +e
+          attempt=1
+          until flutter build apk --release; do
+            rc=$?
+            if [ "$attempt" -ge 3 ]; then
+              echo "::error::flutter build apk --release failed after 3 attempts (exit $rc). If the log shows Maven Central 429, re-run the job later; if it shows a signing error, check the four KEYSTORE_* secrets."
+              exit "$rc"
+            fi
+            echo "::warning::Build attempt $attempt failed (exit $rc) — retrying in 60s (transient Maven Central 429 suspected)…"
+            sleep 60
+            attempt=$((attempt + 1))
+          done
+          echo "Build succeeded on attempt $attempt."
+          if [ "${RELEASE_SIGNED:-false}" != "true" ]; then
+            echo "::warning::APK built WITHOUT release signing (debug key fallback). Do NOT distribute this artifact as a release update."
+          fi
+
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
           name: 3am3-app-release-apk
           path: kism_app/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error

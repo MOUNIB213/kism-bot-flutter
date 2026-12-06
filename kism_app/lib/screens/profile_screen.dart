@@ -4,7 +4,7 @@
 // user, email/Google or Telegram), role pill, stream + subject
 // (editable for every user with a Firestore profile), email or
 // Telegram ID in mono, theme toggle (light/dark), logout (also
-// calls Firebase signOut), and the app version 3.1.0.
+// calls Firebase signOut), and the app version 4.0.0.
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -52,7 +52,7 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   late final FirebaseAuthService _firebase =
-      widget.firebase ?? FirebaseAuthService();
+      widget.firebase ?? FirebaseAuthService(api: widget.api);
   late final TextEditingController _nameCtrl;
   late final TextEditingController _streamCtrl;
   late final TextEditingController _subjectCtrl;
@@ -126,8 +126,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try {
       String saved;
       if (widget.emailUser != null) {
-        final updated =
-            await _firebase.updateProfileFields({'realName': name});
+        final updated = await _firebase.updateProfileFields({'realName': name});
         saved = (updated['realName'] as String? ?? '').trim();
         if (saved.isEmpty) saved = name;
       } else if (widget.data != null) {
@@ -135,8 +134,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         saved = name;
       } else {
         final res = await widget.api.submitRealName(name);
-        saved =
-            (res['user'] as Map?)?['real_name']?.toString() ?? name;
+        saved = (res['user'] as Map?)?['real_name']?.toString() ?? name;
       }
       widget.onNameSaved?.call(saved);
       if (mounted) {
@@ -239,8 +237,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         }
         return;
       }
-      if (user.providerData
-          .any((info) => info.providerId == 'google.com')) {
+      if (user.providerData.any((info) => info.providerId == 'google.com')) {
         return;
       }
       final account = await GoogleSignIn().signIn();
@@ -260,8 +257,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (!mounted) return;
       final message = switch (e.code) {
         'provider-already-linked' => null, // Already linked: do nothing.
-        'credential-already-in-use' =>
-          'هذا الحساب مرتبط بمستخدم آخر.',
+        'credential-already-in-use' => 'هذا الحساب مرتبط بمستخدم آخر.',
         'invalid-credential' => 'تعذّر ربط حساب Google — حاول مجدداً.',
         'network-request-failed' =>
           'تعذّر الاتصال. تحقق من اتصالك بالإنترنت وحاول مجدداً.',
@@ -410,8 +406,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     _infoRow('الشعبة', _valueOrDash(_stream)),
                     const Divider(),
                     _infoRow('المادة', _valueOrDash(_subject)),
-                    if (widget.emailUser != null ||
-                        widget.data != null) ...[
+                    if (widget.emailUser != null || widget.data != null) ...[
                       const SizedBox(height: 4),
                       Align(
                         alignment: Alignment.centerLeft,
@@ -510,7 +505,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           color: scheme.primary),
                       title: const Text('إصدار التطبيق'),
                       trailing: Text(
-                        '3.1.0',
+                        '4.0.0',
                         style: AppTheme.monoMetric(scheme.onSurfaceVariant),
                         textDirection: TextDirection.ltr,
                       ),
@@ -536,8 +531,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 style: OutlinedButton.styleFrom(
                   side: BorderSide(color: scheme.error, width: 1),
                   shape: RoundedRectangleBorder(
-                    borderRadius:
-                        BorderRadius.circular(AppTokens.radiusButton),
+                    borderRadius: BorderRadius.circular(AppTokens.radiusButton),
                   ),
                 ),
               ),

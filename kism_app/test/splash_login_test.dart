@@ -77,7 +77,8 @@ void main() {
     );
   });
 
-  testWidgets('Email tab shows validation errors for bad email / short password',
+  testWidgets(
+      'Email tab shows validation errors for bad email / short password',
       (tester) async {
     await tester.pumpWidget(loginWidget());
     await tester.pump(const Duration(milliseconds: 800));
@@ -92,16 +93,13 @@ void main() {
 
     await tester.enterText(
       find.byWidgetPredicate(
-        (w) =>
-            w is TextField &&
-            w.decoration?.labelText == 'البريد الإلكتروني',
+        (w) => w is TextField && w.decoration?.labelText == 'البريد الإلكتروني',
       ),
       'test@example.com',
     );
     await tester.enterText(
       find.byWidgetPredicate(
-        (w) =>
-            w is TextField && w.decoration?.labelText == 'كلمة السر',
+        (w) => w is TextField && w.decoration?.labelText == 'كلمة السر',
       ),
       'short',
     );
@@ -121,16 +119,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(
       find.byWidgetPredicate(
-        (w) =>
-            w is TextField &&
-            w.decoration?.labelText == 'البريد الإلكتروني',
+        (w) => w is TextField && w.decoration?.labelText == 'البريد الإلكتروني',
       ),
       'test@example.com',
     );
     await tester.enterText(
       find.byWidgetPredicate(
-        (w) =>
-            w is TextField && w.decoration?.labelText == 'كلمة السر',
+        (w) => w is TextField && w.decoration?.labelText == 'كلمة السر',
       ),
       'password123',
     );

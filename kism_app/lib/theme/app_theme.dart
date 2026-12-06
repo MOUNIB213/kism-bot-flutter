@@ -127,35 +127,80 @@ abstract final class AppTheme {
   static TextTheme _textTheme(Color baseColor) {
     return TextTheme(
       displayLarge: GoogleFonts.almarai(
-          fontSize: 36, fontWeight: FontWeight.w800, color: baseColor, height: 44 / 36),
+          fontSize: 36,
+          fontWeight: FontWeight.w800,
+          color: baseColor,
+          height: 44 / 36),
       displayMedium: GoogleFonts.almarai(
-          fontSize: 28, fontWeight: FontWeight.w800, color: baseColor, height: 36 / 28),
+          fontSize: 28,
+          fontWeight: FontWeight.w800,
+          color: baseColor,
+          height: 36 / 28),
       displaySmall: GoogleFonts.almarai(
-          fontSize: 28, fontWeight: FontWeight.w800, color: baseColor, height: 36 / 28),
+          fontSize: 28,
+          fontWeight: FontWeight.w800,
+          color: baseColor,
+          height: 36 / 28),
       headlineLarge: GoogleFonts.almarai(
-          fontSize: 24, fontWeight: FontWeight.w700, color: baseColor, height: 32 / 24),
+          fontSize: 24,
+          fontWeight: FontWeight.w700,
+          color: baseColor,
+          height: 32 / 24),
       headlineMedium: GoogleFonts.almarai(
-          fontSize: 20, fontWeight: FontWeight.w700, color: baseColor, height: 28 / 20),
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+          color: baseColor,
+          height: 28 / 20),
       headlineSmall: GoogleFonts.almarai(
-          fontSize: 20, fontWeight: FontWeight.w700, color: baseColor, height: 28 / 20),
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+          color: baseColor,
+          height: 28 / 20),
       titleLarge: GoogleFonts.almarai(
-          fontSize: 16, fontWeight: FontWeight.w700, color: baseColor, height: 24 / 16),
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+          color: baseColor,
+          height: 24 / 16),
       titleMedium: GoogleFonts.almarai(
-          fontSize: 16, fontWeight: FontWeight.w700, color: baseColor, height: 24 / 16),
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+          color: baseColor,
+          height: 24 / 16),
       titleSmall: GoogleFonts.almarai(
-          fontSize: 16, fontWeight: FontWeight.w700, color: baseColor, height: 24 / 16),
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+          color: baseColor,
+          height: 24 / 16),
       bodyLarge: GoogleFonts.tajawal(
-          fontSize: 16, fontWeight: FontWeight.w500, color: baseColor, height: 24 / 16),
+          fontSize: 16,
+          fontWeight: FontWeight.w500,
+          color: baseColor,
+          height: 24 / 16),
       bodyMedium: GoogleFonts.tajawal(
-          fontSize: 14, fontWeight: FontWeight.w400, color: baseColor, height: 22 / 14),
+          fontSize: 14,
+          fontWeight: FontWeight.w400,
+          color: baseColor,
+          height: 22 / 14),
       bodySmall: GoogleFonts.tajawal(
-          fontSize: 14, fontWeight: FontWeight.w400, color: baseColor, height: 22 / 14),
+          fontSize: 14,
+          fontWeight: FontWeight.w400,
+          color: baseColor,
+          height: 22 / 14),
       labelLarge: GoogleFonts.almarai(
-          fontSize: 14, fontWeight: FontWeight.w700, color: baseColor, height: 20 / 14),
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+          color: baseColor,
+          height: 20 / 14),
       labelMedium: GoogleFonts.almarai(
-          fontSize: 14, fontWeight: FontWeight.w700, color: baseColor, height: 20 / 14),
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+          color: baseColor,
+          height: 20 / 14),
       labelSmall: GoogleFonts.tajawal(
-          fontSize: 12, fontWeight: FontWeight.w500, color: baseColor, height: 16 / 12),
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+          color: baseColor,
+          height: 16 / 12),
     );
   }
 
@@ -383,7 +428,8 @@ abstract final class AppTheme {
           ),
         ),
       ),
-      dividerTheme: DividerThemeData(color: scheme.outlineVariant, thickness: 1),
+      dividerTheme:
+          DividerThemeData(color: scheme.outlineVariant, thickness: 1),
       progressIndicatorTheme: ProgressIndicatorThemeData(
         color: scheme.primary,
         linearTrackColor: scheme.outlineVariant,

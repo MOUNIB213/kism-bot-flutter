@@ -57,14 +57,12 @@ void main() {
 
     test('no header when neither a Firebase nor a Telegram token exists',
         () async {
-      final api = KismApiService()
-        ..setFirebaseTokenProvider(() async => null);
+      final api = KismApiService()..setFirebaseTokenProvider(() async => null);
 
       expect(await api.buildFileHeaders(), isEmpty);
     });
 
-    test('no header when there is no provider and no Telegram token',
-        () async {
+    test('no header when there is no provider and no Telegram token', () async {
       final api = KismApiService();
 
       expect(await api.buildFileHeaders(), isEmpty);

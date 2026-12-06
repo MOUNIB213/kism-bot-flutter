@@ -108,68 +108,69 @@ class _SplashScreenState extends State<SplashScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-            // Handwriting reveal: the whole word is one Text (so the
-            // letters join correctly) revealed right-to-left step by step.
-            Directionality(
-              textDirection: TextDirection.rtl,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Align(
-                    alignment: Alignment.centerRight,
-                    widthFactor: reveal == 0 ? 0.001 : reveal,
-                    child: Text(
-                      _word,
-                      style: GoogleFonts.amiri(
-                        fontSize: 64,
-                        fontWeight: FontWeight.w700,
-                        color: scheme.primary,
-                        height: 1.4,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  AnimatedOpacity(
-                    opacity: _cursorOn && !_subtitleVisible ? 1.0 : 0.0,
-                    duration: const Duration(milliseconds: 150),
-                    child: Container(
-                      width: 3,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        color: scheme.primary,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            AnimatedOpacity(
-              opacity: _subtitleVisible ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 220),
-              child: Column(
-                children: [
-                  Text(
-                    '3AM3',
-                    style: Theme.of(context).textTheme.displayMedium?.copyWith(
-                          color: scheme.primary,
-                          letterSpacing: 8,
+                // Handwriting reveal: the whole word is one Text (so the
+                // letters join correctly) revealed right-to-left step by step.
+                Directionality(
+                  textDirection: TextDirection.rtl,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Align(
+                        alignment: Alignment.centerRight,
+                        widthFactor: reveal == 0 ? 0.001 : reveal,
+                        child: Text(
+                          _word,
+                          style: GoogleFonts.amiri(
+                            fontSize: 64,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.primary,
+                            height: 1.4,
+                          ),
                         ),
-                    textDirection: TextDirection.ltr,
+                      ),
+                      const SizedBox(width: 6),
+                      AnimatedOpacity(
+                        opacity: _cursorOn && !_subtitleVisible ? 1.0 : 0.0,
+                        duration: const Duration(milliseconds: 150),
+                        child: Container(
+                          width: 3,
+                          height: 56,
+                          decoration: BoxDecoration(
+                            color: scheme.primary,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'تسيير القسم',
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(color: scheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 12),
+                AnimatedOpacity(
+                  opacity: _subtitleVisible ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 220),
+                  child: Column(
+                    children: [
+                      Text(
+                        '3AM3',
+                        style:
+                            Theme.of(context).textTheme.displayMedium?.copyWith(
+                                  color: scheme.primary,
+                                  letterSpacing: 8,
+                                ),
+                        textDirection: TextDirection.ltr,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'تسيير القسم',
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleMedium
+                            ?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ),
+                ),
               ],
             ),
           ),

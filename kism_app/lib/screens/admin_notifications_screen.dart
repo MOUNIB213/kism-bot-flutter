@@ -80,8 +80,7 @@ class _AdminNotificationsScreenState extends State<AdminNotificationsScreen> {
           ),
           Expanded(
             child: StreamBuilder<List<Map<String, dynamic>>>(
-              stream:
-                  widget.notificationsService.watchAdminNotifications(),
+              stream: widget.notificationsService.watchAdminNotifications(),
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting &&
                     !snapshot.hasData) {
@@ -162,8 +161,8 @@ class _AdminNotificationsScreenState extends State<AdminNotificationsScreen> {
                                   vertical: 4,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: scheme.secondary
-                                      .withValues(alpha: 0.12),
+                                  color:
+                                      scheme.secondary.withValues(alpha: 0.12),
                                   borderRadius: BorderRadius.circular(999),
                                 ),
                                 child: Text(

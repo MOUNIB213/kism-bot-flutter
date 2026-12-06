@@ -45,6 +45,18 @@ except ImportError:
 
 load_dotenv()
 
+# Phase 8 (ecosystem-v4): central-backend mirror. Import is side-effect
+# free — the client does nothing (no session, no traffic) until
+# BACKEND_URL is set; see kism_bot_client.py for the contract.
+from kism_bot_client import (
+    BACKEND_SERVICE_TOKEN,
+    BackendClient,
+    BackendError,
+    BackendUnavailable,
+    BackendWriteQueue,
+    new_idempotency_key,
+)
+
 # Firebase Admin (optional) — only verifies Firebase ID tokens sent by
 # the Flutter app for the file pipe (v3.1). The bot keeps working
 # Telegram-only when firebase-admin is not installed or no service
@@ -152,6 +164,105 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
 )
 logger = logging.getLogger("kism.bot")
+
+# ==============================================================================
+# Central backend mirror (Phase 8) — write-through, SQLite stays truth
+# ==============================================================================
+# When BACKEND_URL is set, core writes are mirrored to the central
+# backend AFTER the local SQLite write succeeds. When the backend is
+# unset or unreachable, backend_write() logs a warning, queues the
+# write for retry (same idempotency key) and returns False — the local
+# write has already happened, so NOTHING is ever lost or silently
+# dropped. Reads stay local SQLite (the bot works fully without a
+# backend); auth_sessions stay local-only by design (the Telegram
+# login-confirm flow is bot-local, the backend does not own it).
+# ID MAPPING: the local SQLite rows store Telegram ids in *_id columns,
+# but Postgres foreign keys point at Postgres ids (users.id /
+# students.id / teachers.id). Mirror payloads must therefore carry
+# resolved Postgres ids (see resolve_backend_student_id below), never
+# the raw Telegram id — except PUT /users/{telegram_id}, whose path
+# and body ids ARE Telegram ids by contract, and announcements'
+# target_ids, which the backend stores verbatim as opaque JSON.
+backend_client = BackendClient.from_env()
+backend_queue = BackendWriteQueue(backend_client)
+
+
+async def backend_write(
+    method: str, path: str, payload: dict[str, Any], *, idempotency_key: Optional[str] = None
+) -> bool:
+    """Best-effort mirror of one write to the central backend.
+
+    Returns True when the backend accepted it. Returns False when the
+    backend is disabled or unreachable — in that case the write is
+    queued in memory for retry (see BackendWriteQueue; queued writes
+    are lost on restart, which is logged at enqueue time). Callers
+    MUST have already applied the local SQLite write before calling
+    this, and MUST NOT treat False as a failure of their operation:
+    the user/admin is told the backend copy is pending, never that
+    the operation failed.
+    """
+    if not backend_client.enabled:
+        return False
+    key = idempotency_key or new_idempotency_key()
+    try:
+        await backend_client.request(method, path, json_body=payload, idempotency_key=key)
+        return True
+    except BackendUnavailable as e:
+        logger.warning(
+            "Backend unreachable — write applied locally only, queued "
+            "for retry (degraded mode): %s %s: %s",
+            method, path, e,
+        )
+        await backend_queue.enqueue(method, path, payload, key)
+        return False
+    except Exception as e:  # BackendError (4xx) etc. — do not retry 4xx
+        logger.warning(
+            "Backend rejected write (applied locally only, NOT queued): "
+            "%s %s: %s",
+            method, path, e,
+        )
+        return False
+
+
+async def backend_mirror_user(user: dict[str, Any]) -> bool:
+    """Mirror a full user row to the backend (upsert by telegram_id)."""
+    if not user:
+        return False
+    return await backend_write(
+        "PUT",
+        f"/api/v1/users/{user['telegram_id']}",
+        {
+            "telegram_id": user["telegram_id"],
+            "username": user.get("username", ""),
+            "real_name": user.get("real_name", ""),
+            "role": user.get("role", "student"),
+            "subject": user.get("subject", ""),
+            "is_banned": user.get("is_banned", 0),
+        },
+    )
+
+
+async def resolve_backend_student_id(telegram_id: int) -> Optional[int]:
+    """Resolve a Telegram id to the backend's Postgres students.id.
+
+    Gap fix (ecosystem-v4): grades.student_id is a FOREIGN KEY to
+    students.id in Postgres, so the bot's Telegram id is meaningless
+    there — it used to be sent verbatim and the backend rejected the
+    insert with an FK error. Returns None when the backend is disabled
+    or the lookup fails; callers MUST then skip the mirror, never fall
+    back to sending the Telegram id as student_id.
+    """
+    if not backend_client.enabled:
+        return None
+    try:
+        return await backend_client.resolve_student_id(telegram_id)
+    except (BackendUnavailable, BackendError) as e:
+        logger.warning(
+            "Could not resolve backend student id for telegram_id=%s "
+            "(%s); grade mirrored locally only",
+            telegram_id, e,
+        )
+        return None
 
 
 def styled_button(
@@ -337,7 +448,11 @@ async def upsert_user(
                 (telegram_id, username or "", role),
             )
         await db.commit()
-    return await get_user(telegram_id)  # type: ignore
+    user = await get_user(telegram_id)  # type: ignore
+    # Phase 8: mirror to the central backend (best-effort; local row
+    # is already committed, so a backend failure loses nothing).
+    await backend_mirror_user(user)
+    return user
 
 
 async def get_channels() -> dict[str, dict[str, str]]:
@@ -495,6 +610,7 @@ async def save_real_name(message: Message, state: FSMContext) -> None:
         await db.commit()
     await state.clear()
     u = await get_user(message.from_user.id)
+    await backend_mirror_user(u)  # Phase 8: mirror real_name to backend
     await message.answer(
         f"✅ تم تسجيل اسمك بنجاح: <b>{name}</b>",
         reply_markup=main_menu_kb(u["role"]),  # type: ignore
@@ -630,6 +746,26 @@ async def msg_upload_doc(message: Message, state: FSMContext, bot: Bot) -> None:
             (message.from_user.id, data["subject"], data["title"], file_id, storage_msg_id, file_name or "", data.get("category", "shared")),
         )
         await db.commit()
+
+    # Phase 8: mirror file metadata to the central backend. No
+    # uploader id is sent: FileCreate accepts no uploader_id — the
+    # backend sets uploader_id from the caller's identity (the bot's
+    # service principal), so the Telegram id the local row stores
+    # must never be sent as a Postgres users.id. Mirrored files are
+    # therefore attributed to the service principal, not the real
+    # uploader (backend gap — see the gap-fix report).
+    await backend_write(
+        "POST",
+        "/api/v1/files",
+        {
+            "subject": data["subject"],
+            "title": data["title"],
+            "file_id": file_id,
+            "storage_msg_id": storage_msg_id,
+            "file_name": file_name or "",
+            "category": data.get("category", "shared"),
+        },
+    )
 
     await state.clear()
     await message.answer(
@@ -819,6 +955,35 @@ async def _finalize_grade(bot: Bot, teacher_id: int, data: dict[str, Any], corr_
             (data["student_id"], teacher_id, subject, data["exam_title"], data["score"], corr_file_id, corr_title),
         )
         await db.commit()
+    # Phase 8: mirror the grade to the central backend. The backend's
+    # grades.student_id is a FK to students.id (Postgres), NOT the
+    # Telegram id the local SQLite row stores — resolve it first and
+    # skip the mirror entirely when it cannot be resolved (sending
+    # the Telegram id would fail the FK). The teacher is asserted via
+    # teacher_telegram_id, which the backend honours only for the
+    # service principal (see GradeCreate).
+    student_pg_id = await resolve_backend_student_id(data["student_id"])
+    if student_pg_id is not None:
+        await backend_write(
+            "POST",
+            "/api/v1/grades",
+            {
+                "student_id": student_pg_id,
+                "teacher_telegram_id": teacher_id,
+                "subject": subject,
+                "exam_title": data["exam_title"],
+                "score": data["score"],
+                "max_score": 20.0,
+                "correction_file_id": corr_file_id,
+                "correction_title": corr_title,
+            },
+        )
+    else:
+        logger.warning(
+            "Grade for student telegram_id=%s mirrored locally only: "
+            "backend student id could not be resolved",
+            data["student_id"],
+        )
     try:
         await bot.send_message(
             data["student_id"],
@@ -940,6 +1105,25 @@ async def send_announcement(bot: Bot, teacher_id: int, title: str, body: str, ta
             (teacher_id, title, body, target_type, json.dumps(target_ids)),
         )
         await db.commit()
+        # Phase 8: mirror the announcement to the central backend. The
+        # teacher is asserted via teacher_telegram_id, honoured only
+        # for the service principal (see AnnouncementCreate).
+        # target_ids ARE sent as Telegram ids: the backend stores them
+        # verbatim as opaque JSON (no FK), and the only consumer that
+        # filters them is this bot's own /api/announcements, which
+        # matches Telegram ids; the Flutter app no longer uses
+        # per-student targeting.
+        await backend_write(
+            "POST",
+            "/api/v1/announcements",
+            {
+                "title": title,
+                "body": body,
+                "teacher_telegram_id": teacher_id,
+                "target_type": target_type,
+                "target_ids": target_ids,
+            },
+        )
         if target_type == "all":
             cur = await db.execute("SELECT telegram_id FROM users WHERE role = 'student' AND is_banned = 0")
             recipients = [r[0] for r in await cur.fetchall()]
@@ -1030,6 +1214,12 @@ async def msg_adm_teacher_subject(message: Message, state: FSMContext) -> None:
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("UPDATE users SET role = 'teacher', subject = ? WHERE telegram_id = ?", (subj, data["promote_uid"]))
         await db.commit()
+    # Phase 8: mirror the role change to the central backend.
+    await backend_write(
+        "PUT",
+        f"/api/v1/users/{data['promote_uid']}",
+        {"telegram_id": data["promote_uid"], "role": "teacher", "subject": subj},
+    )
     await state.clear()
     await message.answer(f"✅ تم تعيين الأستاذ بنجاح لمادة <b>{subj}</b>!", reply_markup=back_home_kb())
 
@@ -1040,6 +1230,11 @@ async def cb_adm_mk_student(call: CallbackQuery) -> None:
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("UPDATE users SET role = 'student', subject = '' WHERE telegram_id = ?", (uid,))
         await db.commit()
+    # Phase 8: mirror the demotion to the central backend.
+    await backend_write(
+        "PUT", f"/api/v1/users/{uid}",
+        {"telegram_id": uid, "role": "student", "subject": ""},
+    )
     await call.answer("تم التغيير إلى تلميذ 🎓")
     await cb_admin_user_detail(call)
 
@@ -1049,9 +1244,15 @@ async def cb_adm_ban(call: CallbackQuery) -> None:
     uid = int(call.data.split(":", 1)[1])
     u = await get_user(uid)
     if u:
+        new_ban = 0 if u["is_banned"] else 1
         async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute("UPDATE users SET is_banned = ? WHERE telegram_id = ?", (0 if u["is_banned"] else 1, uid))
+            await db.execute("UPDATE users SET is_banned = ? WHERE telegram_id = ?", (new_ban, uid))
             await db.commit()
+        # Phase 8: mirror the ban toggle to the central backend.
+        await backend_write(
+            "PUT", f"/api/v1/users/{uid}",
+            {"telegram_id": uid, "is_banned": new_ban},
+        )
     await call.answer("تم التحديث.")
     await cb_admin_user_detail(call)
 
@@ -1081,9 +1282,17 @@ async def cb_admin_ch_edit(call: CallbackQuery, state: FSMContext) -> None:
 async def msg_admin_ch_save(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
     parts = (message.text or "").strip().split(maxsplit=1)
+    chat_id = parts[0] if parts else ""
+    invite_link = parts[1] if len(parts) > 1 else ""
     async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute("UPDATE channels SET chat_id = ?, invite_link = ? WHERE key = ?", (parts[0] if parts else "", parts[1] if len(parts) > 1 else "", data["ch_key"]))
+        await db.execute("UPDATE channels SET chat_id = ?, invite_link = ? WHERE key = ?", (chat_id, invite_link, data["ch_key"]))
         await db.commit()
+    # Phase 8: mirror the channel binding to the central backend.
+    await backend_write(
+        "PUT",
+        f"/api/v1/channels/{data['ch_key']}",
+        {"key": data["ch_key"], "chat_id": chat_id, "invite_link": invite_link},
+    )
     await state.clear()
     await message.answer(f"✅ تم تحديث <b>{CHANNEL_META[data['ch_key']]}</b>!", reply_markup=back_home_kb())
 
@@ -1156,7 +1365,18 @@ def create_api_server(bot: Bot) -> web.Application:
         return None
 
     async def api_health(request: web.Request) -> web.Response:
-        return web.json_response({"status": "ok", "service": "kism.bot"})
+        # Phase 8: "backend" is additive — existing clients only read
+        # status/service. queued_writes is the in-memory retry depth.
+        return web.json_response(
+            {
+                "status": "ok",
+                "service": "kism.bot",
+                "backend": {
+                    **backend_client.status(),
+                    "queued_writes": len(backend_queue),
+                },
+            }
+        )
 
     async def api_auth_request(request: web.Request) -> web.Response:
         body = await request.json()
@@ -1182,14 +1402,23 @@ def create_api_server(bot: Bot) -> web.Application:
             ]]
         )
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
-        await bot.send_message(
-            user["telegram_id"],
-            f"🔐 <b>طلب تسجيل دخول جديد إلى تطبيق القسم (Kism Flutter)</b>\n\n"
-            f"• الوقت: <code>{now_str}</code>\n"
-            f"• رمز التأكيد: <code>{code}</code>\n\n"
-            "اضغط على <b>قبول تسجيل الدخول</b> أو أدخل الرمز في التطبيق:",
-            reply_markup=kb,
-        )
+        try:
+            await bot.send_message(
+                user["telegram_id"],
+                f"🔐 <b>طلب تسجيل دخول جديد إلى تطبيق القسم (Kism Flutter)</b>\n\n"
+                f"• الوقت: <code>{now_str}</code>\n"
+                f"• رمز التأكيد: <code>{code}</code>\n\n"
+                "اضغط على <b>قبول تسجيل الدخول</b> أو أدخل الرمز في التطبيق:",
+                reply_markup=kb,
+            )
+        except Exception as e:
+            # BUGFIX (Phase 8): was an unhandled 500 — the auth session
+            # row was already committed, but the app saw a bare server
+            # error and the user never received the code/buttons (e.g.
+            # user blocked the bot). The session stays pending so the
+            # 6-digit code path can still be used once delivery works.
+            logger.warning("api_auth_request: could not DM user %s: %s", user["telegram_id"], e)
+            return web.json_response({"error": "تعذر إرسال طلب التأكيد عبر تلغرام. تأكد أنك بدأت البوت ولم تحظره."}, status=502)
         return web.json_response({"session_id": session_id, "status": "pending"})
 
     async def api_auth_status(request: web.Request) -> web.Response:
@@ -1230,6 +1459,8 @@ def create_api_server(bot: Bot) -> web.Application:
         async with aiosqlite.connect(DB_PATH) as db:
             await db.execute("UPDATE users SET real_name = ? WHERE telegram_id = ?", (name, u["telegram_id"]))
             await db.commit()
+        # Phase 8: mirror the name to the central backend.
+        await backend_mirror_user(await get_user(u["telegram_id"]))
         return web.json_response({"user": await get_user(u["telegram_id"])})
 
     async def api_me(request: web.Request) -> web.Response:
@@ -1274,7 +1505,13 @@ def create_api_server(bot: Bot) -> web.Application:
                 storage_id = await get_storage_chat_id()
                 if not storage_id:
                     return web.json_response({"error": "يرجى ربط قناة التخزين الخاصة أولاً من لوحة الأدمن."}, status=400)
-                sent = await bot.send_document(storage_id, BufferedInputFile(file_bytes, filename=file_name), caption=f"✅ تصحيح نموذجي: {exam_title}")
+                try:
+                    sent = await bot.send_document(storage_id, BufferedInputFile(file_bytes, filename=file_name), caption=f"✅ تصحيح نموذجي: {exam_title}")
+                except Exception as e:
+                    # BUGFIX (Phase 8): was an unhandled 500 — the grade
+                    # was never saved when the storage send failed.
+                    logger.warning("api_add_grade: storage channel send failed: %s", e)
+                    return web.json_response({"error": "تعذر رفع ملف التصحيح إلى قناة التخزين، يرجى المحاولة لاحقاً."}, status=502)
                 corr_file_id = sent.document.file_id
                 corr_title = file_name
         else:
@@ -1323,7 +1560,13 @@ def create_api_server(bot: Bot) -> web.Application:
             g = await cur.fetchone()
         if not g or not g["correction_file_id"]:
             return web.json_response({"error": "لا يوجد ملف تصحيح مرفق."}, status=404)
-        await bot.send_document(u["telegram_id"], g["correction_file_id"], caption=f"✅ التصحيح النموذجي — {g['subject']} ({g['exam_title']})")
+        try:
+            await bot.send_document(u["telegram_id"], g["correction_file_id"], caption=f"✅ التصحيح النموذجي — {g['subject']} ({g['exam_title']})")
+        except Exception as e:
+            # BUGFIX (Phase 8): was an unhandled 500 when the user had
+            # blocked the bot; the correction exists, delivery failed.
+            logger.warning("api_send_correction: could not DM user %s: %s", u["telegram_id"], e)
+            return web.json_response({"error": "تعذر إرسال التصحيح عبر تلغرام. تأكد أنك بدأت البوت ولم تحظره."}, status=502)
         return web.json_response({"ok": True})
 
     async def api_download_correction(request: web.Request) -> web.Response:
@@ -1390,11 +1633,18 @@ def create_api_server(bot: Bot) -> web.Application:
         if not storage_id:
             return web.json_response({"error": "لم يتم ربط قناة التخزين الخاصة من لوحة الأدمن."}, status=400)
         publisher = u.get("real_name") or u.get("firebase_uid") or "مستخدم"
-        sent = await bot.send_document(
-            storage_id,
-            BufferedInputFile(file_bytes, filename=file_name),
-            caption=f"📁 {title or file_name}\n• المادة: {subject}\n• الناشر: {publisher}",
-        )
+        try:
+            sent = await bot.send_document(
+                storage_id,
+                BufferedInputFile(file_bytes, filename=file_name),
+                caption=f"📁 {title or file_name}\n• المادة: {subject}\n• الناشر: {publisher}",
+            )
+        except Exception as e:
+            # BUGFIX (Phase 8): was an unhandled 500 — the app got a bare
+            # server error when the storage channel send failed (e.g.
+            # bot removed from the channel). The file was never stored.
+            logger.warning("api_upload_file: storage channel send failed: %s", e)
+            return web.json_response({"error": "تعذر رفع الملف إلى قناة التخزين، يرجى المحاولة لاحقاً."}, status=502)
         async with aiosqlite.connect(DB_PATH) as db:
             if u.get("auth_kind") == "firebase":
                 # v3.1: Firebase-only uploader — no Telegram id.
@@ -1408,6 +1658,26 @@ def create_api_server(bot: Bot) -> web.Application:
                     (u["telegram_id"], subject, title or file_name, sent.document.file_id, sent.message_id, file_name, category),
                 )
             await db.commit()
+        # Phase 8: mirror file metadata to the central backend. No
+        # uploader id is sent: FileCreate accepts neither uploader_id
+        # nor firebase_uid — the backend sets uploader_id from the
+        # caller's identity (the bot's service principal), so the
+        # Telegram id (or the absent id of a Firebase-only uploader)
+        # must never be sent as a Postgres users.id. Mirrored files
+        # are therefore attributed to the service principal, not the
+        # real uploader (backend gap — see the gap-fix report).
+        await backend_write(
+            "POST",
+            "/api/v1/files",
+            {
+                "subject": subject,
+                "title": title or file_name,
+                "file_id": sent.document.file_id,
+                "storage_msg_id": sent.message_id,
+                "file_name": file_name,
+                "category": category,
+            },
+        )
         return web.json_response({"ok": True})
 
     async def api_send_file_to_me(request: web.Request) -> web.Response:
@@ -1421,7 +1691,13 @@ def create_api_server(bot: Bot) -> web.Application:
             row = await cur.fetchone()
         if not row:
             return web.json_response({"error": "الملف غير موجود."}, status=404)
-        await bot.send_document(u["telegram_id"], row["file_id"], caption=f"📄 <b>{row['title']}</b>\n• المادة: {row['subject']}")
+        try:
+            await bot.send_document(u["telegram_id"], row["file_id"], caption=f"📄 <b>{row['title']}</b>\n• المادة: {row['subject']}")
+        except Exception as e:
+            # BUGFIX (Phase 8): was an unhandled 500 when the user had
+            # blocked the bot; the file exists, delivery failed.
+            logger.warning("api_send_file_to_me: could not DM user %s: %s", u["telegram_id"], e)
+            return web.json_response({"error": "تعذر إرسال الملف عبر تلغرام. تأكد أنك بدأت البوت ولم تحظره."}, status=502)
         return web.json_response({"ok": True})
 
     async def api_download_file(request: web.Request) -> web.Response:
@@ -1467,7 +1743,13 @@ def create_api_server(bot: Bot) -> web.Application:
         text = str((await request.json()).get("message", "")).strip()
         if not text:
             return web.json_response({"error": "الرسالة فارغة."}, status=400)
-        await bot.send_message(tid, f"📩 <b>رسالة خاصة من {u['real_name'] or u['telegram_id']}:</b>\n\n{text}")
+        try:
+            await bot.send_message(tid, f"📩 <b>رسالة خاصة من {u['real_name'] or u['telegram_id']}:</b>\n\n{text}")
+        except Exception as e:
+            # BUGFIX (Phase 8): was an unhandled 500 when the teacher
+            # had blocked the bot; the message was never delivered.
+            logger.warning("api_message_teacher: could not DM teacher %s: %s", tid, e)
+            return web.json_response({"error": "تعذر إيصال الرسالة إلى الأستاذ عبر تلغرام."}, status=502)
         return web.json_response({"ok": True})
 
     async def api_students(request: web.Request) -> web.Response:
@@ -1535,9 +1817,16 @@ def create_api_server(bot: Bot) -> web.Application:
             return web.json_response({"error": "Forbidden"}, status=403)
         uid = int(request.match_info["id"])
         body = await request.json()
+        role = body.get("role", "student")
+        subject = body.get("subject", "")
         async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute("UPDATE users SET role = ?, subject = ? WHERE telegram_id = ?", (body.get("role", "student"), body.get("subject", ""), uid))
+            await db.execute("UPDATE users SET role = ?, subject = ? WHERE telegram_id = ?", (role, subject, uid))
             await db.commit()
+        # Phase 8: mirror the role change to the central backend.
+        await backend_write(
+            "PUT", f"/api/v1/users/{uid}",
+            {"telegram_id": uid, "role": role, "subject": subject},
+        )
         return web.json_response({"ok": True})
 
     async def api_admin_user_ban(request: web.Request) -> web.Response:
@@ -1547,9 +1836,15 @@ def create_api_server(bot: Bot) -> web.Application:
         uid = int(request.match_info["id"])
         target = await get_user(uid)
         if target:
+            new_ban = 0 if target["is_banned"] else 1
             async with aiosqlite.connect(DB_PATH) as db:
-                await db.execute("UPDATE users SET is_banned = ? WHERE telegram_id = ?", (0 if target["is_banned"] else 1, uid))
+                await db.execute("UPDATE users SET is_banned = ? WHERE telegram_id = ?", (new_ban, uid))
                 await db.commit()
+            # Phase 8: mirror the ban toggle to the central backend.
+            await backend_write(
+                "PUT", f"/api/v1/users/{uid}",
+                {"telegram_id": uid, "is_banned": new_ban},
+            )
         return web.json_response({"ok": True})
 
     async def api_admin_channel(request: web.Request) -> web.Response:
@@ -1558,9 +1853,17 @@ def create_api_server(bot: Bot) -> web.Application:
             return web.json_response({"error": "Forbidden"}, status=403)
         key = request.match_info["key"]
         body = await request.json()
+        chat_id = str(body.get("chat_id", "")).strip()
+        invite_link = str(body.get("invite_link", "")).strip()
         async with aiosqlite.connect(DB_PATH) as db:
-            await db.execute("UPDATE channels SET chat_id = ?, invite_link = ? WHERE key = ?", (str(body.get("chat_id", "")).strip(), str(body.get("invite_link", "")).strip(), key))
+            await db.execute("UPDATE channels SET chat_id = ?, invite_link = ? WHERE key = ?", (chat_id, invite_link, key))
             await db.commit()
+        # Phase 8: mirror the channel binding to the central backend.
+        await backend_write(
+            "PUT",
+            f"/api/v1/channels/{key}",
+            {"key": key, "chat_id": chat_id, "invite_link": invite_link},
+        )
         return web.json_response({"ok": True})
 
     app.router.add_get("/api/health", api_health)
@@ -1602,10 +1905,31 @@ async def main() -> None:
     site = web.TCPSite(runner, WEB_HOST, WEB_PORT)
     await site.start()
     logger.info("Kism Local SQLite API running on http://%s:%s", WEB_HOST, WEB_PORT)
+    # Phase 8: report the backend-mirror mode at startup, and run the
+    # in-memory retry worker for writes the backend missed.
+    if backend_client.enabled:
+        logger.info(
+            "Backend mirror ENABLED — writes mirrored to %s "
+            "(service-token auth: %s)",
+            backend_client.status()["base_url"],
+            "yes" if BACKEND_SERVICE_TOKEN else "no",
+        )
+    else:
+        logger.info(
+            "Backend mirror DISABLED (BACKEND_URL not set) — "
+            "SQLite-only mode, behaviour unchanged from v3.1.0"
+        )
+    retry_task = asyncio.create_task(backend_queue.run())
     logger.info("Kism Telegram Bot polling started...")
     try:
         await dp.start_polling(bot)
     finally:
+        retry_task.cancel()
+        try:
+            await retry_task
+        except asyncio.CancelledError:
+            pass
+        await backend_client.close()
         await runner.cleanup()
         await bot.session.close()
 
