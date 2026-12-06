@@ -122,8 +122,7 @@ void main() {
       expect(AppTokens.radiusChip, 999);
     });
 
-    test('motion tokens are 120ms state / 220ms surface / 350ms entrance',
-        () {
+    test('motion tokens are 120ms state / 220ms surface / 350ms entrance', () {
       expect(AppTokens.stateChange, const Duration(milliseconds: 120));
       expect(AppTokens.surfaceEnter, const Duration(milliseconds: 220));
       expect(AppTokens.entrance, const Duration(milliseconds: 350));

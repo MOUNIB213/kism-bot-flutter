@@ -331,27 +331,23 @@ class _FileViewerScreenState extends State<FileViewerScreen> {
                         ),
                         Text(
                           '${file['subject'] ?? ''} • ${file['uploaderName'] ?? ''}',
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
-                              ?.copyWith(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                              ),
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                  ),
                         ),
                         Text(
                           _source == 'storage'
                               ? 'مرفوع إلى التخزين السحابي'
                               : 'ملف من البوت',
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
-                              ?.copyWith(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                              ),
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                  ),
                         ),
                       ],
                     ),
@@ -416,9 +412,7 @@ class _FileViewerScreenState extends State<FileViewerScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
-        backgroundColor: isError
-            ? Theme.of(context).colorScheme.error
-            : null,
+        backgroundColor: isError ? Theme.of(context).colorScheme.error : null,
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -492,9 +486,7 @@ class _FileViewerScreenState extends State<FileViewerScreen> {
                   Text(
                     _title,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: Theme.of(context)
-                              .colorScheme
-                              .onSurfaceVariant,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                   ),
                   const SizedBox(height: 12),
@@ -506,8 +498,7 @@ class _FileViewerScreenState extends State<FileViewerScreen> {
                         onSelected: sending
                             ? null
                             : (_) => setSheetState(
-                                  () =>
-                                      type = FileNotificationType.request,
+                                  () => type = FileNotificationType.request,
                                 ),
                       ),
                       const SizedBox(width: 8),
@@ -564,8 +555,7 @@ class _FileViewerScreenState extends State<FileViewerScreen> {
                             } catch (e) {
                               setSheetState(() => sending = false);
                               if (sheetContext.mounted) {
-                                ScaffoldMessenger.of(sheetContext)
-                                    .showSnackBar(
+                                ScaffoldMessenger.of(sheetContext).showSnackBar(
                                   SnackBar(
                                     content: Text(
                                       e

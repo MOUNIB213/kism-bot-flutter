@@ -161,7 +161,8 @@ class FirestoreDataService {
   /// a write with no id is NOT a success and must never be shown
   /// as one.
   static String _createdId(Map<String, dynamic> data) {
-    final id = (data['id'] ?? data['chatId'] ?? data['fileId'])?.toString() ?? '';
+    final id =
+        (data['id'] ?? data['chatId'] ?? data['fileId'])?.toString() ?? '';
     if (id.isEmpty) {
       throw Exception('لم يُرجع الخادم معرّف العنصر الجديد.');
     }
@@ -175,8 +176,7 @@ class FirestoreDataService {
     final cachedRole = _authService?.currentEmailUser?['role'] as String?;
     if (cachedRole != null) return cachedRole == 'admin';
     try {
-      final doc =
-          await _firestore?.collection('users').doc(uid).get();
+      final doc = await _firestore?.collection('users').doc(uid).get();
       return (doc?.data()?['role'] as String?) == 'admin';
     } catch (_) {
       return false;
@@ -418,8 +418,7 @@ class FirestoreDataService {
     await _requireAdmin();
     final clean = name.trim();
     if (clean.isEmpty) throw Exception('أدخل اسم الشعبة.');
-    final data =
-        await _requireBackend().backendCreateStream({'name': clean});
+    final data = await _requireBackend().backendCreateStream({'name': clean});
     return _createdId(data);
   }
 
@@ -462,10 +461,8 @@ class FirestoreDataService {
   }) async {
     final uid = _requireUid();
     final db = _requireFirestore();
-    final identity = await db
-        .collection('identities')
-        .doc('tg_$teacherTelegramId')
-        .get();
+    final identity =
+        await db.collection('identities').doc('tg_$teacherTelegramId').get();
     final teacherUid = identity.data()?['firebaseUid'] as String?;
     if (teacherUid == null || teacherUid.isEmpty) {
       throw const TeacherChatNotActivated(teacherNotActivatedMessage);
@@ -526,7 +523,8 @@ class FirestoreDataService {
             .firstWhere((e) => e != uid, orElse: () => '');
         chat['otherUid'] = other;
         final names = chat['participantNames'];
-        chat['otherName'] = names is Map ? (names[other]?.toString() ?? '') : '';
+        chat['otherName'] =
+            names is Map ? (names[other]?.toString() ?? '') : '';
       }
       return chats;
     });

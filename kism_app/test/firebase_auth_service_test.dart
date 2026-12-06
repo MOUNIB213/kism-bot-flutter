@@ -86,7 +86,8 @@ void main() {
       expect(res.message, _notConfiguredGuidance);
     });
 
-    test('signInWithGoogle returns not_configured without opening the '
+    test(
+        'signInWithGoogle returns not_configured without opening the '
         'Google chooser', () async {
       var chooserOpened = false;
       final withSupplier = FirebaseAuthService(
@@ -114,7 +115,8 @@ void main() {
       expect(service.isGoogleLinked, isFalse);
     });
 
-    test('ensureAnonymousAuth returns false and registerIdentity is a '
+    test(
+        'ensureAnonymousAuth returns false and registerIdentity is a '
         'no-op', () async {
       expect(await service.ensureAnonymousAuth(), isFalse);
       await service.registerIdentity(
@@ -155,7 +157,8 @@ void main() {
       expect(res.message, 'كلمة السر قصيرة — 8 أحرف على الأقل.');
     });
 
-    test('register rejects a malformed email, a short password, a '
+    test(
+        'register rejects a malformed email, a short password, a '
         'missing real name and a missing stream', () async {
       var res = await service.register(
         email: 'not-an-email',
@@ -254,8 +257,7 @@ void main() {
       }
     });
 
-    test('signIn reports a missing profile document as an error',
-        () async {
+    test('signIn reports a missing profile document as an error', () async {
       final svc = serviceForUser(
         MockUser(uid: 'uid-nodoc', email: 'nodoc@test.com'),
       );
@@ -306,8 +308,7 @@ void main() {
       expect(res.user?['status'], 'pending');
 
       final uid = auth.currentUser!.uid;
-      final doc =
-          await firestore.collection('users').doc(uid).get();
+      final doc = await firestore.collection('users').doc(uid).get();
       final data = doc.data()!;
       expect(data['email'], 'new@test.com');
       expect(data['realName'], 'سارة بنت أحمد');
@@ -352,10 +353,7 @@ void main() {
       expect(res.status, 'ok');
       expect(res.user?['status'], 'ok');
 
-      await firestore
-          .collection('users')
-          .doc(uid)
-          .update({'status': 'banned'});
+      await firestore.collection('users').doc(uid).update({'status': 'banned'});
       res = await svc.checkStatus();
       expect(res.status, 'banned');
       expect(res.message, contains('تم حظر حسابك'));
@@ -382,8 +380,7 @@ void main() {
         final res = await svc.signInWithGoogle();
         expect(res.status, 'pending');
         expect(res.user?['email'], 'g@test.com');
-        final doc =
-            await firestore.collection('users').doc('uid-g').get();
+        final doc = await firestore.collection('users').doc('uid-g').get();
         expect(doc.data()?['status'], 'pending');
         expect(doc.data()?['provider'], 'google');
         await svc.signOut();
@@ -411,7 +408,8 @@ void main() {
         await svc.signOut();
       });
 
-      test('does not create a second profile when the email already '
+      test(
+          'does not create a second profile when the email already '
           'has an email account', () async {
         await seedUser(
           _profile(
@@ -438,10 +436,8 @@ void main() {
         final duplicateDoc =
             await firestore.collection('users').doc('uid-g-dup').get();
         expect(duplicateDoc.exists, isFalse);
-        final originalDoc = await firestore
-            .collection('users')
-            .doc('uid-email-owner')
-            .get();
+        final originalDoc =
+            await firestore.collection('users').doc('uid-email-owner').get();
         expect(originalDoc.exists, isTrue);
         expect(mockAuth.currentUser, isNull);
       });
@@ -473,8 +469,7 @@ void main() {
         return svc;
       }
 
-      test('updates realName/stream/subject and refreshes the cache',
-          () async {
+      test('updates realName/stream/subject and refreshes the cache', () async {
         final svc = await signedInService();
         final updated = await svc.updateProfileFields({
           'realName': 'اسم جديد',
@@ -485,10 +480,7 @@ void main() {
         expect(updated['stream'], '2AS');
         expect(updated['subject'], 'الفيزياء');
         expect(updated['status'], 'ok');
-        final doc = await firestore
-            .collection('users')
-            .doc('uid-prof')
-            .get();
+        final doc = await firestore.collection('users').doc('uid-prof').get();
         final data = doc.data()!;
         expect(data['realName'], 'اسم جديد');
         expect(data['stream'], '2AS');
@@ -505,10 +497,7 @@ void main() {
           'status': 'banned',
           'role': 'admin',
         });
-        final doc = await firestore
-            .collection('users')
-            .doc('uid-prof')
-            .get();
+        final doc = await firestore.collection('users').doc('uid-prof').get();
         final data = doc.data()!;
         expect(data['realName'], 'اسم جديد');
         expect(data['status'], 'ok');
@@ -525,7 +514,8 @@ void main() {
     });
 
     group('anonymous auth and identities', () {
-      test('ensureAnonymousAuth signs in anonymously when nobody is '
+      test(
+          'ensureAnonymousAuth signs in anonymously when nobody is '
           'signed in', () async {
         expect(auth.currentUser, isNull);
         expect(await service.ensureAnonymousAuth(), isTrue);
@@ -543,10 +533,8 @@ void main() {
           realName: 'أمين بن علي',
           role: 'teacher',
         );
-        final doc = await firestore
-            .collection('identities')
-            .doc('tg_987654')
-            .get();
+        final doc =
+            await firestore.collection('identities').doc('tg_987654').get();
         final data = doc.data()!;
         expect(data['firebaseUid'], uid);
         expect(data['telegramId'], 987654);
@@ -555,8 +543,7 @@ void main() {
         expect(data['updatedAt'], isNotNull);
       });
 
-      test('registerIdentity without a signed-in user is a no-op',
-          () async {
+      test('registerIdentity without a signed-in user is a no-op', () async {
         await service.registerIdentity(
           telegramId: 111,
           realName: 'أمين',

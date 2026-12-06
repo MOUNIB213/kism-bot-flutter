@@ -157,10 +157,8 @@ class FileNotificationsService {
     if (db == null) {
       throw Exception('لم يتم إعداد Firebase بعد.');
     }
-    final admins = await db
-        .collection('users')
-        .where('role', isEqualTo: 'admin')
-        .get();
+    final admins =
+        await db.collection('users').where('role', isEqualTo: 'admin').get();
     final adminIds = <int>{
       for (final doc in admins.docs)
         if (int.tryParse(doc.id) != null) int.parse(doc.id),

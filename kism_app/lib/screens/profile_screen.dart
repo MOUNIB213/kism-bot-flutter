@@ -126,8 +126,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try {
       String saved;
       if (widget.emailUser != null) {
-        final updated =
-            await _firebase.updateProfileFields({'realName': name});
+        final updated = await _firebase.updateProfileFields({'realName': name});
         saved = (updated['realName'] as String? ?? '').trim();
         if (saved.isEmpty) saved = name;
       } else if (widget.data != null) {
@@ -135,8 +134,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         saved = name;
       } else {
         final res = await widget.api.submitRealName(name);
-        saved =
-            (res['user'] as Map?)?['real_name']?.toString() ?? name;
+        saved = (res['user'] as Map?)?['real_name']?.toString() ?? name;
       }
       widget.onNameSaved?.call(saved);
       if (mounted) {
@@ -239,8 +237,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         }
         return;
       }
-      if (user.providerData
-          .any((info) => info.providerId == 'google.com')) {
+      if (user.providerData.any((info) => info.providerId == 'google.com')) {
         return;
       }
       final account = await GoogleSignIn().signIn();
@@ -260,8 +257,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (!mounted) return;
       final message = switch (e.code) {
         'provider-already-linked' => null, // Already linked: do nothing.
-        'credential-already-in-use' =>
-          'هذا الحساب مرتبط بمستخدم آخر.',
+        'credential-already-in-use' => 'هذا الحساب مرتبط بمستخدم آخر.',
         'invalid-credential' => 'تعذّر ربط حساب Google — حاول مجدداً.',
         'network-request-failed' =>
           'تعذّر الاتصال. تحقق من اتصالك بالإنترنت وحاول مجدداً.',
@@ -410,8 +406,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     _infoRow('الشعبة', _valueOrDash(_stream)),
                     const Divider(),
                     _infoRow('المادة', _valueOrDash(_subject)),
-                    if (widget.emailUser != null ||
-                        widget.data != null) ...[
+                    if (widget.emailUser != null || widget.data != null) ...[
                       const SizedBox(height: 4),
                       Align(
                         alignment: Alignment.centerLeft,
@@ -536,8 +531,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 style: OutlinedButton.styleFrom(
                   side: BorderSide(color: scheme.error, width: 1),
                   shape: RoundedRectangleBorder(
-                    borderRadius:
-                        BorderRadius.circular(AppTokens.radiusButton),
+                    borderRadius: BorderRadius.circular(AppTokens.radiusButton),
                   ),
                 ),
               ),

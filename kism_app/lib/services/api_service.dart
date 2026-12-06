@@ -154,7 +154,8 @@ class KismApiService {
     if (raw.contains(':')) {
       return Uri.http(raw, normalizedPath);
     }
-    return Uri.https(raw.isEmpty ? Uri.parse(ApiConfig.baseUrl).host : raw, normalizedPath);
+    return Uri.https(
+        raw.isEmpty ? Uri.parse(ApiConfig.baseUrl).host : raw, normalizedPath);
   }
 
   Future<void> loadSavedSession() async {
@@ -211,7 +212,8 @@ class KismApiService {
   Map<String, String> get _headers => {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
-        if (token != null && token!.isNotEmpty) 'Authorization': 'Bearer $token',
+        if (token != null && token!.isNotEmpty)
+          'Authorization': 'Bearer $token',
       };
 
   Future<http.Response> _run(Future<http.Response> Function() fn) async {
@@ -224,7 +226,8 @@ class KismApiService {
     } on SocketException {
       throw ApiException('تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت.');
     } on http.ClientException {
-      throw ApiException('فشل الاتصال بالخادم. تأكد من عنوان الخادم واتصال الإنترنت.');
+      throw ApiException(
+          'فشل الاتصال بالخادم. تأكد من عنوان الخادم واتصال الإنترنت.');
     }
   }
 
@@ -244,26 +247,30 @@ class KismApiService {
             statusCode: res.statusCode,
           );
         }
-        throw ApiException('استجابة غير صالحة من الخادم (${res.statusCode}).', statusCode: res.statusCode);
+        throw ApiException('استجابة غير صالحة من الخادم (${res.statusCode}).',
+            statusCode: res.statusCode);
       }
     }
 
     if (res.statusCode == 401) {
       await clearSession();
       throw ApiException(
-        data['error']?.toString() ?? 'انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً.',
+        data['error']?.toString() ??
+            'انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً.',
         statusCode: 401,
       );
     }
     if (res.statusCode == 403) {
       throw ApiException(
-        data['error']?.toString() ?? 'غير مصرح لك بالوصول (الحساب محظور أو الصلاحية غير كافية).',
+        data['error']?.toString() ??
+            'غير مصرح لك بالوصول (الحساب محظور أو الصلاحية غير كافية).',
         statusCode: 403,
       );
     }
     if (res.statusCode == 404) {
       throw ApiException(
-        data['error']?.toString() ?? 'الحساب أو العنصر غير موجود. تأكد من بدء البوت عبر /start أولاً.',
+        data['error']?.toString() ??
+            'الحساب أو العنصر غير موجود. تأكد من بدء البوت عبر /start أولاً.',
         statusCode: 404,
       );
     }
@@ -326,7 +333,10 @@ class KismApiService {
     final res = await _run(
       () => http.post(
         _uri('/api/auth/request'),
-        headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
         body: jsonEncode({'identifier': identifier.trim()}),
       ),
     );
@@ -340,7 +350,8 @@ class KismApiService {
 
   Future<Map<String, dynamic>> checkAuthStatus(String sessionId) async {
     final res = await _run(
-      () => http.get(_uri('/api/auth/status/$sessionId'), headers: {'Accept': 'application/json'}),
+      () => http.get(_uri('/api/auth/status/$sessionId'),
+          headers: {'Accept': 'application/json'}),
     );
     return _decode(res);
   }
@@ -349,7 +360,10 @@ class KismApiService {
     final res = await _run(
       () => http.post(
         _uri('/api/auth/verify-code'),
-        headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
         body: jsonEncode({'session_id': sessionId, 'code': code.trim()}),
       ),
     );
@@ -357,7 +371,8 @@ class KismApiService {
   }
 
   /// v3.1: unused — data now lives in Firestore; do not call from UI.
-  @Deprecated('v3.1: unused — data now lives in Firestore; do not call from UI.')
+  @Deprecated(
+      'v3.1: unused — data now lives in Firestore; do not call from UI.')
   Future<Map<String, dynamic>> submitRealName(String realName) async {
     final res = await _run(
       () => http.post(
@@ -370,7 +385,8 @@ class KismApiService {
   }
 
   /// v3.1: unused — data now lives in Firestore; do not call from UI.
-  @Deprecated('v3.1: unused — data now lives in Firestore; do not call from UI.')
+  @Deprecated(
+      'v3.1: unused — data now lives in Firestore; do not call from UI.')
   Future<Map<String, dynamic>> getMe() async {
     final res = await _run(() => http.get(_uri('/api/me'), headers: _headers));
     return _decode(res);
@@ -409,8 +425,10 @@ class KismApiService {
       ..fields['title'] = title
       ..fields['subject'] = subject
       ..fields['category'] = category
-      ..files.add(http.MultipartFile.fromBytes('file', fileBytes, filename: file.name));
-    final res = await _run(() async => http.Response.fromStream(await req.send()));
+      ..files.add(
+          http.MultipartFile.fromBytes('file', fileBytes, filename: file.name));
+    final res =
+        await _run(() async => http.Response.fromStream(await req.send()));
     return _decode(res);
   }
 
@@ -743,5 +761,4 @@ class KismApiService {
     Map<String, dynamic> body,
   ) =>
       backendPost('/users/me/telegram-profile', body);
-
 }

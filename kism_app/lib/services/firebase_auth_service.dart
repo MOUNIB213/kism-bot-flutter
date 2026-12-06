@@ -31,9 +31,11 @@ import '../config/firebase_options.dart';
 import 'api_service.dart';
 
 class EmailAuthResult {
-  final String status; // 'ok' | 'pending' | 'rejected' | 'banned' | 'not_configured' | 'error'
+  final String
+      status; // 'ok' | 'pending' | 'rejected' | 'banned' | 'not_configured' | 'error'
   final String? message; // رسالة عربية
-  final Map<String, dynamic>? user; // {uid, email, realName, role, stream, subject, status}
+  final Map<String, dynamic>?
+      user; // {uid, email, realName, role, stream, subject, status}
 
   const EmailAuthResult({required this.status, this.message, this.user});
 }
@@ -296,7 +298,8 @@ class FirebaseAuthService {
         } catch (_) {}
         return const EmailAuthResult(
           status: 'error',
-          message: 'تعذّر إنشاء ملف الحساب. تحقق من اتصالك بالإنترنت وحاول مجدداً.',
+          message:
+              'تعذّر إنشاء ملف الحساب. تحقق من اتصالك بالإنترنت وحاول مجدداً.',
         );
       }
       final userMap = _userMap(user, profile);
@@ -380,10 +383,8 @@ class FirebaseAuthService {
       }
       final email = user.email ?? '';
       if (email.isNotEmpty) {
-        final byEmail = await usersRef
-            .where('email', isEqualTo: email)
-            .limit(1)
-            .get();
+        final byEmail =
+            await usersRef.where('email', isEqualTo: email).limit(1).get();
         if (byEmail.docs.isNotEmpty) {
           // An email account already owns this email: do not create a
           // second profile. Sign the fresh Google session back out.
@@ -414,7 +415,8 @@ class FirebaseAuthService {
       } catch (_) {
         return const EmailAuthResult(
           status: 'error',
-          message: 'تعذّر إنشاء ملف الحساب. تحقق من اتصالك بالإنترنت وحاول مجدداً.',
+          message:
+              'تعذّر إنشاء ملف الحساب. تحقق من اتصالك بالإنترنت وحاول مجدداً.',
         );
       }
       final userMap = _userMap(user, profile);
@@ -642,9 +644,8 @@ class FirebaseAuthService {
           (data['real_name'] as String?) ??
           user.displayName ??
           '',
-      'role': (data['role'] as String?) ??
-          _firstRole(data['roles']) ??
-          'student',
+      'role':
+          (data['role'] as String?) ?? _firstRole(data['roles']) ?? 'student',
       'stream': (data['stream'] as String?) ?? '',
       'subject': (data['subject'] as String?) ?? '',
       'status': (data['status'] as String?) ?? 'pending',

@@ -130,8 +130,7 @@ class FirestoreContentBase {
     final cachedRole = _authService?.currentEmailUser?['role'] as String?;
     if (cachedRole != null && cachedRole.isNotEmpty) return cachedRole;
     try {
-      final doc =
-          await _firestore?.collection('users').doc(uid).get();
+      final doc = await _firestore?.collection('users').doc(uid).get();
       final role = (doc?.data()?['role'] as String?)?.trim();
       if (role != null && role.isNotEmpty) return role;
     } catch (_) {}
@@ -139,8 +138,7 @@ class FirestoreContentBase {
   }
 
   /// True when the caller is an admin (same resolution as [_roleOf]).
-  Future<bool> _isAdmin(String uid) async =>
-      await _roleOf(uid) == 'admin';
+  Future<bool> _isAdmin(String uid) async => await _roleOf(uid) == 'admin';
 
   Future<void> _requireAdmin() async {
     final uid = _requireUid();
@@ -409,8 +407,8 @@ class TeachersService extends FirestoreContentBase {
     return db.collection('teachers').snapshots().map((snap) {
       final teachers = FirestoreContentBase._docsWithId(snap);
       teachers.sort(
-        (a, b) => (a['name'] as String? ?? '')
-            .compareTo(b['name'] as String? ?? ''),
+        (a, b) =>
+            (a['name'] as String? ?? '').compareTo(b['name'] as String? ?? ''),
       );
       return teachers;
     });

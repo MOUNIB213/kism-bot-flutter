@@ -6,3 +6,6 @@ DATABASE_GUIDE.md
 # Python bytecode (never commit)
 __pycache__/
 *.pyc
+
+# local python venv (never commit)
+backend/.venv/

@@ -20,15 +20,73 @@ import 'backend_test_helpers.dart';
 
 // A 1x1 transparent PNG.
 const _pngBytes = [
-  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
-  0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
-  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
-  0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
-  0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
-  0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
-  0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
-  0x42, 0x60, 0x82,
+  0x89,
+  0x50,
+  0x4E,
+  0x47,
+  0x0D,
+  0x0A,
+  0x1A,
+  0x0A,
+  0x00,
+  0x00,
+  0x00,
+  0x0D,
+  0x49,
+  0x48,
+  0x44,
+  0x52,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x08,
+  0x06,
+  0x00,
+  0x00,
+  0x00,
+  0x1F,
+  0x15,
+  0xC4,
+  0x89,
+  0x00,
+  0x00,
+  0x00,
+  0x0A,
+  0x49,
+  0x44,
+  0x41,
+  0x54,
+  0x78,
+  0x9C,
+  0x63,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x05,
+  0x00,
+  0x01,
+  0x0D,
+  0x0A,
+  0x2D,
+  0xB4,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x49,
+  0x45,
+  0x4E,
+  0x44,
+  0xAE,
+  0x42,
+  0x60,
+  0x82,
 ];
 
 Widget _wrap(Widget child) {
@@ -117,8 +175,7 @@ void main() {
       expect(find.text('1'), findsOneWidget);
     });
 
-    testWidgets('tapping a chat opens the conversation screen',
-        (tester) async {
+    testWidgets('tapping a chat opens the conversation screen', (tester) async {
       await firestore.collection('chats').doc('chat_a_b').set({
         'participantUids': ['uid-me', 'uid-teacher'],
         'participantKeys': ['uid-me', 'uid-teacher'],
@@ -164,8 +221,7 @@ void main() {
               'fileName': 'lesson.png',
             },
             api: KismApiService(),
-            bytesLoader: (_) async =>
-                Uint8List.fromList(_pngBytes),
+            bytesLoader: (_) async => Uint8List.fromList(_pngBytes),
           ),
         ),
       );
@@ -175,7 +231,8 @@ void main() {
       expect(find.text('صورة الدرس'), findsOneWidget);
     });
 
-    testWidgets('other file types show an info card with a download '
+    testWidgets(
+        'other file types show an info card with a download '
         'button', (tester) async {
       await tester.pumpWidget(
         _wrap(
@@ -272,7 +329,8 @@ void main() {
       );
     }
 
-    testWidgets('shows download and notify-admin actions when a '
+    testWidgets(
+        'shows download and notify-admin actions when a '
         'botFileId is present', (tester) async {
       await tester.pumpWidget(_wrap(await viewerWithService()));
       await tester.pump();
@@ -282,7 +340,8 @@ void main() {
       expect(find.text('إبلاغ الأدمن'), findsOneWidget);
     });
 
-    testWidgets('notify sheet sends a request and shows a success '
+    testWidgets(
+        'notify sheet sends a request and shows a success '
         'message', (tester) async {
       await tester.pumpWidget(_wrap(await viewerWithService()));
       await tester.pump();
@@ -313,8 +372,7 @@ void main() {
       );
     });
 
-    testWidgets('notify sheet refuses an empty message',
-        (tester) async {
+    testWidgets('notify sheet refuses an empty message', (tester) async {
       await tester.pumpWidget(_wrap(await viewerWithService()));
       await tester.pump();
       await tester.pump();
@@ -326,7 +384,8 @@ void main() {
       expect(backend.requests, isEmpty);
     });
 
-    testWidgets('download without a botFileId shows the '
+    testWidgets(
+        'download without a botFileId shows the '
         'not-downloadable message', (tester) async {
       await tester.pumpWidget(
         _wrap(

@@ -115,8 +115,7 @@ void main() {
       });
     });
 
-    test('Firebase-uid studentUid sends studentUid (no numeric id)',
-        () async {
+    test('Firebase-uid studentUid sends studentUid (no numeric id)', () async {
       backend.handler = BackendStub.created;
       final auth = await signedInAuth(
         MockUser(uid: 'uid-teacher', email: 't@test.com'),
@@ -209,8 +208,7 @@ void main() {
   });
 
   group('files: POST /api/v1/files', () {
-    test('uploadViaBot registers the canonical FileCreate body',
-        () async {
+    test('uploadViaBot registers the canonical FileCreate body', () async {
       backend.handler = (request) => BackendStub.jsonResponse({
             'id': 21,
             'uploader_id': 1,
@@ -270,8 +268,7 @@ void main() {
   });
 
   group('notifications: POST /api/v1/notifications', () {
-    test('notifyAdmin posts one canonical notification per admin',
-        () async {
+    test('notifyAdmin posts one canonical notification per admin', () async {
       backend.handler = BackendStub.created;
       final auth = await signedInAuth(
         MockUser(uid: 'uid-student', email: 's@test.com'),
@@ -297,8 +294,7 @@ void main() {
       });
     });
 
-    test('a backend-shaped NotificationOut decodes (payload kept)',
-        () async {
+    test('a backend-shaped NotificationOut decodes (payload kept)', () async {
       backend.handler = (request) => BackendStub.jsonResponse({
             'id': 31,
             'user_id': 42,

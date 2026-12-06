@@ -401,7 +401,8 @@ class AvatarBubble extends StatelessWidget {
   final double size;
   final Color? color;
 
-  const AvatarBubble({super.key, required this.name, this.size = 48, this.color});
+  const AvatarBubble(
+      {super.key, required this.name, this.size = 48, this.color});
 
   @override
   Widget build(BuildContext context) {

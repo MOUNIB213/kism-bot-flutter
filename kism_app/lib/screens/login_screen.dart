@@ -92,7 +92,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _sendLoginRequest() async {
     if (_identifierCtrl.text.trim().isEmpty) {
-      setState(() => _error = 'يرجى إدخال معرّف تلغرام (@username) أو الـ User ID.');
+      setState(
+          () => _error = 'يرجى إدخال معرّف تلغرام (@username) أو الـ User ID.');
       return;
     }
     setState(() {
@@ -217,7 +218,8 @@ class _LoginScreenState extends State<LoginScreen> {
       case 'rejected':
         setState(() => _error = 'تم رفض حسابك من طرف الأدمن.');
       case 'banned':
-        setState(() => _error = 'تم حظر حسابك. تواصل مع الأدمن لمراجعة الحالة.');
+        setState(
+            () => _error = 'تم حظر حسابك. تواصل مع الأدمن لمراجعة الحالة.');
       case 'not_configured':
         setState(
           () => _error = res.message ??
@@ -265,7 +267,8 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (_) {
       if (mounted) {
         setState(
-          () => _error = 'تعذّر الاتصال. تحقق من اتصالك بالإنترنت وحاول مجدداً.',
+          () =>
+              _error = 'تعذّر الاتصال. تحقق من اتصالك بالإنترنت وحاول مجدداً.',
         );
       }
     } finally {
@@ -284,7 +287,8 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (_) {
       if (mounted) {
         setState(
-          () => _error = 'تعذّر الاتصال. تحقق من اتصالك بالإنترنت وحاول مجدداً.',
+          () =>
+              _error = 'تعذّر الاتصال. تحقق من اتصالك بالإنترنت وحاول مجدداً.',
         );
       }
     } finally {
@@ -318,7 +322,8 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (_) {
       if (mounted) {
         setState(
-          () => _error = 'تعذّر الاتصال. تحقق من اتصالك بالإنترنت وحاول مجدداً.',
+          () =>
+              _error = 'تعذّر الاتصال. تحقق من اتصالك بالإنترنت وحاول مجدداً.',
         );
       }
     } finally {
@@ -404,8 +409,7 @@ class _LoginScreenState extends State<LoginScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
-          padding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           decoration: BoxDecoration(
             color: scheme.surfaceVariant,
             borderRadius: BorderRadius.circular(AppTokens.radiusChip),
@@ -712,8 +716,7 @@ class _LoginScreenState extends State<LoginScreen> {
               DropdownMenuItem(value: 'student', child: Text('تلميذ')),
               DropdownMenuItem(value: 'teacher', child: Text('أستاذ')),
             ],
-            onChanged: (v) =>
-                setState(() => _requestedRole = v ?? 'student'),
+            onChanged: (v) => setState(() => _requestedRole = v ?? 'student'),
             decoration: const InputDecoration(
               labelText: 'الدور المطلوب',
             ),
@@ -726,9 +729,8 @@ class _LoginScreenState extends State<LoginScreen> {
         const SizedBox(height: 16),
         PrimaryButton(
           label: _isRegisterMode ? 'إنشاء الحساب' : 'تسجيل الدخول',
-          icon: _isRegisterMode
-              ? Icons.person_add_rounded
-              : Icons.login_rounded,
+          icon:
+              _isRegisterMode ? Icons.person_add_rounded : Icons.login_rounded,
           isLoading: _emailLoading,
           onPressed: _emailLoading ? null : _submitEmail,
         ),
@@ -773,7 +775,8 @@ class _LoginScreenState extends State<LoginScreen> {
             const SizedBox(height: 14),
             Text(
               'تم رفض تسجيل الدخول',
-              style: theme.textTheme.headlineSmall?.copyWith(color: scheme.error),
+              style:
+                  theme.textTheme.headlineSmall?.copyWith(color: scheme.error),
             ),
             const SizedBox(height: 8),
             const Text(
@@ -838,7 +841,8 @@ class _LoginScreenState extends State<LoginScreen> {
           const SizedBox(height: 16),
           TextButton(
             onPressed: () => setState(() => _showCodeInput = !_showCodeInput),
-            child: const Text('أو أدخل رمز التأكيد المرسل في الرسالة (6 أرقام)'),
+            child:
+                const Text('أو أدخل رمز التأكيد المرسل في الرسالة (6 أرقام)'),
           ),
           if (_showCodeInput) ...[
             const SizedBox(height: 8),
@@ -966,7 +970,8 @@ class _LoginScreenState extends State<LoginScreen> {
           iconColor: Theme.of(context).colorScheme.secondary,
           title: 'التلميذ (4 أقسام)',
           subtitle: 'الرئيسية، النقاط، الملفات، الأساتذة',
-          toast: 'تم تحديد صلاحية التلميذ: الرئيسية • النقاط • الملفات • الأساتذة',
+          toast:
+              'تم تحديد صلاحية التلميذ: الرئيسية • النقاط • الملفات • الأساتذة',
         ),
         const SizedBox(height: 8),
         _roleCard(

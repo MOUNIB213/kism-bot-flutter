@@ -108,10 +108,7 @@ void main() {
       auth: adminAuth,
       firestore: firestore,
     );
-    await firestore
-        .collection('users')
-        .doc('uid-admin')
-        .set(
+    await firestore.collection('users').doc('uid-admin').set(
           _profile(
             uid: 'uid-admin',
             email: 'admin@test.com',
@@ -171,8 +168,7 @@ void main() {
       );
     });
 
-    test('approveUser posts to the backend; projection untouched',
-        () async {
+    test('approveUser posts to the backend; projection untouched', () async {
       await firestore.collection('users').doc('uid-p').set(
             _profile(uid: 'uid-p', email: 'p@test.com', status: 'pending'),
           );
@@ -189,13 +185,11 @@ void main() {
         'subject': 'الرياضيات',
       });
       // The backend owns the write — the projection is unchanged.
-      final doc =
-          await firestore.collection('users').doc('uid-p').get();
+      final doc = await firestore.collection('users').doc('uid-p').get();
       expect(doc.data()?['status'], 'pending');
     });
 
-    test('rejectUser / banUser / unbanUser post to the backend',
-        () async {
+    test('rejectUser / banUser / unbanUser post to the backend', () async {
       await firestore.collection('users').doc('uid-r').set(
             _profile(uid: 'uid-r', email: 'r@test.com', status: 'pending'),
           );
@@ -259,7 +253,8 @@ void main() {
   });
 
   group('streams & subjects', () {
-    test('create / add / remove subject via the backend; '
+    test(
+        'create / add / remove subject via the backend; '
         'reads stay Firestore', () async {
       final streamId = await data.createStream('3AM3');
       expect(streamId, 'backend-id');
@@ -361,7 +356,8 @@ void main() {
       };
     });
 
-    test('getOrCreateChatWithTeacher asks the backend for the '
+    test(
+        'getOrCreateChatWithTeacher asks the backend for the '
         'deterministic id', () async {
       final chatId = await data.getOrCreateChatWithTeacher(
         teacherTelegramId: teacherTelegramId,
@@ -388,7 +384,8 @@ void main() {
       ]);
     });
 
-    test('throws the Arabic message when the teacher never activated '
+    test(
+        'throws the Arabic message when the teacher never activated '
         'chat', () async {
       try {
         await data.getOrCreateChatWithTeacher(
@@ -407,7 +404,8 @@ void main() {
       expect(backend.requests, isEmpty);
     });
 
-    test('sendMessage posts to the backend; watch/unread read the '
+    test(
+        'sendMessage posts to the backend; watch/unread read the '
         'projection', () async {
       final chatId = await data.getOrCreateChatWithTeacher(
         teacherTelegramId: teacherTelegramId,
@@ -442,10 +440,8 @@ void main() {
         'lastMessageAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
-      final messagesRef = firestore
-          .collection('chats')
-          .doc(chatId)
-          .collection('messages');
+      final messagesRef =
+          firestore.collection('chats').doc(chatId).collection('messages');
       await messagesRef.add({
         'senderUid': 'uid-admin',
         'senderName': 'الأدمن',
@@ -483,16 +479,15 @@ void main() {
 
       // Simulate the projection catching up: unread drops to 0.
       final snap = await messagesRef.get();
-      final reply = snap.docs
-          .firstWhere((d) => d.data()['text'] == 'وعليكم السلام');
+      final reply =
+          snap.docs.firstWhere((d) => d.data()['text'] == 'وعليكم السلام');
       await reply.reference.update({
         'readBy': ['uid-teacher', 'uid-admin'],
       });
       await expectLater(data.unreadCount(), emits(0));
     });
 
-    test('watchChats lists the chat with the other party name',
-        () async {
+    test('watchChats lists the chat with the other party name', () async {
       final chatId = await data.getOrCreateChatWithTeacher(
         teacherTelegramId: teacherTelegramId,
         teacherName: 'الأستاذ محمد',
@@ -525,8 +520,7 @@ void main() {
   });
 
   group('class files', () {
-    test('uploadViaBot registers the metadata with the backend',
-        () async {
+    test('uploadViaBot registers the metadata with the backend', () async {
       var uploaded = false;
       Future<Map<String, dynamic>> fakeUpload({
         required String title,
@@ -539,6 +533,7 @@ void main() {
         expect(subject, 'الرياضيات');
         return <String, dynamic>{'ok': true};
       }
+
       var listed = false;
       Future<List<dynamic>> fakeList() async {
         listed = true;
@@ -557,6 +552,7 @@ void main() {
           },
         ];
       }
+
       final uploading = FirestoreDataService(
         firestore: firestore,
         auth: adminAuth,
@@ -655,8 +651,7 @@ void main() {
       );
       expect(docId, isNull);
       expect(backend.requests, isEmpty);
-      final snap =
-          await firestore.collection('classFiles').get();
+      final snap = await firestore.collection('classFiles').get();
       expect(snap.docs, isEmpty);
     });
 
@@ -723,10 +718,7 @@ void main() {
         isFalse,
       );
       expect(
-        (await firestore
-                .collection('identities')
-                .doc('tg_123456')
-                .get())
+        (await firestore.collection('identities').doc('tg_123456').get())
             .exists,
         isFalse,
       );
@@ -768,7 +760,8 @@ void main() {
       );
     });
 
-    test('setUserRole / setUserStatus patch via the backend and are '
+    test(
+        'setUserRole / setUserStatus patch via the backend and are '
         'admin-only', () async {
       await firestore.collection('users').doc('uid-u').set(
             _profile(uid: 'uid-u', email: 'u@test.com', status: 'ok'),
@@ -814,7 +807,8 @@ void main() {
       expect(backend.requests, isEmpty);
     });
 
-    test('getOrCreateChatWithUid asks the backend for the '
+    test(
+        'getOrCreateChatWithUid asks the backend for the '
         'deterministic chat id', () async {
       backend.handler = (request) {
         if (request.url.path == '/api/v1/chats') {
@@ -847,7 +841,8 @@ void main() {
   });
 
   group('own profile (v3.1, v4 backend)', () {
-    test('updateOwnProfileFields patches the backend with allowed '
+    test(
+        'updateOwnProfileFields patches the backend with allowed '
         'fields only', () async {
       backend.handler = (request) => BackendStub.jsonResponse({
             'realName': 'الجديد',
@@ -884,13 +879,11 @@ void main() {
         'stream': '3AM2',
       });
       // The projection doc is untouched by the client.
-      final doc =
-          await firestore.collection('users').doc('uid-student').get();
+      final doc = await firestore.collection('users').doc('uid-student').get();
       expect(doc.data()?['realName'], 'القديم');
     });
 
-    test('updateOwnProfileFields works with no projection doc yet',
-        () async {
+    test('updateOwnProfileFields works with no projection doc yet', () async {
       backend.handler = (request) => BackendStub.jsonResponse({
             'realName': 'مستخدم جديد',
             'stream': '',
@@ -907,8 +900,7 @@ void main() {
       expect(updated['realName'], 'مستخدم جديد');
       expect(backend.calls, ['PATCH /api/v1/users/me']);
       expect(
-        (await firestore.collection('users').doc('uid-fresh').get())
-            .exists,
+        (await firestore.collection('users').doc('uid-fresh').get()).exists,
         isFalse,
       );
     });

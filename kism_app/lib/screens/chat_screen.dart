@@ -341,9 +341,8 @@ class _ChatScreenState extends State<ChatScreen> {
                   itemBuilder: (context, i) {
                     final m = messages[i];
                     final mine = m['senderUid'] == widget.currentUid;
-                    final alignment = mine
-                        ? Alignment.centerLeft
-                        : Alignment.centerRight;
+                    final alignment =
+                        mine ? Alignment.centerLeft : Alignment.centerRight;
                     return Align(
                       alignment: alignment,
                       child: Container(
@@ -356,9 +355,8 @@ class _ChatScreenState extends State<ChatScreen> {
                           maxWidth: MediaQuery.of(context).size.width * 0.75,
                         ),
                         decoration: BoxDecoration(
-                          color: mine
-                              ? scheme.primary
-                              : scheme.surfaceContainer,
+                          color:
+                              mine ? scheme.primary : scheme.surfaceContainer,
                           borderRadius: BorderRadius.only(
                             topLeft: const Radius.circular(14),
                             topRight: const Radius.circular(14),
@@ -372,9 +370,8 @@ class _ChatScreenState extends State<ChatScreen> {
                             Text(
                               (m['text'] as String?) ?? '',
                               style: TextStyle(
-                                color: mine
-                                    ? scheme.onPrimary
-                                    : scheme.onSurface,
+                                color:
+                                    mine ? scheme.onPrimary : scheme.onSurface,
                               ),
                             ),
                             const SizedBox(height: 2),

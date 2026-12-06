@@ -224,8 +224,7 @@ class _AdminSubjectsViewState extends State<AdminSubjectsView> {
                             IconButton(
                               icon: const Icon(Icons.add_rounded),
                               tooltip: 'إضافة مادة',
-                              onPressed: () =>
-                                  _askAddSubject(streamId, name),
+                              onPressed: () => _askAddSubject(streamId, name),
                             ),
                             IconButton(
                               icon: Icon(
@@ -233,8 +232,7 @@ class _AdminSubjectsViewState extends State<AdminSubjectsView> {
                                 color: Theme.of(context).colorScheme.error,
                               ),
                               tooltip: 'حذف الشعبة',
-                              onPressed: () =>
-                                  _askDeleteStream(streamId, name),
+                              onPressed: () => _askDeleteStream(streamId, name),
                             ),
                           ],
                         ),

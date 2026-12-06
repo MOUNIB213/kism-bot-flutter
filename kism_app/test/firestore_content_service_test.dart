@@ -143,8 +143,7 @@ void main() {
   });
 
   group('grades', () {
-    test('teacher adds a grade via the backend; no Firestore write',
-        () async {
+    test('teacher adds a grade via the backend; no Firestore write', () async {
       final teacherAuth = await signedInAuth(
         MockUser(uid: 'uid-teacher', email: 't@test.com'),
       );
@@ -183,8 +182,7 @@ void main() {
       expect((await firestore.collection('grades').get()).docs, isEmpty);
     });
 
-    test('read scoping is per role (projection, seeded directly)',
-        () async {
+    test('read scoping is per role (projection, seeded directly)', () async {
       await firestore.collection('grades').add({
         'studentUid': 'uid-student',
         'studentName': 'التلميذ أمين',
@@ -290,10 +288,8 @@ void main() {
       expect((await firestore.collection('grades').get()).docs, isEmpty);
     });
 
-    test('a backend failure surfaces an error and writes nothing',
-        () async {
-      backend.handler =
-          (request) => BackendStub.error(request, status: 500);
+    test('a backend failure surfaces an error and writes nothing', () async {
+      backend.handler = (request) => BackendStub.error(request, status: 500);
       final teacherAuth = await signedInAuth(
         MockUser(uid: 'uid-teacher', email: 't@test.com'),
       );
@@ -311,8 +307,7 @@ void main() {
       expect((await firestore.collection('grades').get()).docs, isEmpty);
     });
 
-    test('deleteGrade: owning teacher and admin can, others cannot',
-        () async {
+    test('deleteGrade: owning teacher and admin can, others cannot', () async {
       // Seeded projection doc (the ownership pre-check reads it).
       final seeded = await firestore.collection('grades').add({
         'studentUid': 'uid-student',
@@ -400,8 +395,7 @@ void main() {
         emits(
           predicate<List<Map<String, dynamic>>>(
             (list) =>
-                list.length == 1 &&
-                list.first['title'] == 'امتحان يوم الأحد',
+                list.length == 1 && list.first['title'] == 'امتحان يوم الأحد',
           ),
         ),
       );
@@ -450,7 +444,8 @@ void main() {
   });
 
   group('teachers', () {
-    test('admin adds / lists / removes via the backend; '
+    test(
+        'admin adds / lists / removes via the backend; '
         'non-admin cannot write', () async {
       final adminAuth = await signedInAuth(
         MockUser(uid: 'uid-admin', email: 'admin@test.com'),
@@ -491,9 +486,7 @@ void main() {
         teachersFor(studentAuth).watchTeachers(),
         emits(
           predicate<List<Map<String, dynamic>>>(
-            (list) =>
-                list.length == 1 &&
-                list.first['name'] == 'الأستاذ محمد',
+            (list) => list.length == 1 && list.first['name'] == 'الأستاذ محمد',
           ),
         ),
       );
@@ -518,8 +511,7 @@ void main() {
   });
 
   group('admin stats', () {
-    test('getOverview counts users / files / grades / announcements',
-        () async {
+    test('getOverview counts users / files / grades / announcements', () async {
       await seedUser(
         uid: 'uid-pending',
         email: 'p@test.com',
@@ -598,8 +590,7 @@ void main() {
         'https://t.me/public_class',
       );
       expect(
-        (await firestore.collection('config').doc('channels').get())
-            .exists,
+        (await firestore.collection('config').doc('channels').get()).exists,
         isFalse,
       );
 
@@ -682,8 +673,7 @@ void main() {
       expect(backend.bodies[1]['subject'], 'الفيزياء');
     });
 
-    test('sync carries the telegram id for server-side linking',
-        () async {
+    test('sync carries the telegram id for server-side linking', () async {
       final teacherAuth = await signedInAuth(
         MockUser(uid: 'uid-teacher', email: 't@test.com'),
       );

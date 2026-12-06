@@ -125,8 +125,7 @@ void main() {
     });
 
     test('a 2xx without an id is NOT a success', () async {
-      backend.handler =
-          (request) => BackendStub.jsonResponse({}, 200);
+      backend.handler = (request) => BackendStub.jsonResponse({}, 200);
       final auth = await signedInAuth(
         MockUser(uid: 'uid-teacher', email: 't@test.com'),
       );
@@ -139,8 +138,7 @@ void main() {
   });
 
   group('offline / degraded state', () {
-    test('a transport failure throws an offline ApiException',
-        () async {
+    test('a transport failure throws an offline ApiException', () async {
       backend.handler = BackendStub.offline;
       final auth = await signedInAuth(
         MockUser(uid: 'uid-teacher', email: 't@test.com'),
@@ -160,8 +158,7 @@ void main() {
       expect((await firestore.collection('grades').get()).docs, isEmpty);
     });
 
-    test('the health probe reports false when offline, true on 200',
-        () async {
+    test('the health probe reports false when offline, true on 200', () async {
       backend.handler = BackendStub.offline;
       expect(await backend.api().checkBackendHealth(), isFalse);
 
@@ -172,8 +169,7 @@ void main() {
   });
 
   group('no direct Firestore write is attempted', () {
-    test('grades: the projection stays empty after a backend write',
-        () async {
+    test('grades: the projection stays empty after a backend write', () async {
       final auth = await signedInAuth(
         MockUser(uid: 'uid-teacher', email: 't@test.com'),
       );
@@ -182,8 +178,7 @@ void main() {
       expect(backend.calls, ['POST /api/v1/grades']);
     });
 
-    test('an unwired service throws before touching Firestore',
-        () async {
+    test('an unwired service throws before touching Firestore', () async {
       final auth = await signedInAuth(
         MockUser(uid: 'uid-teacher', email: 't@test.com'),
       );
@@ -235,15 +230,13 @@ void main() {
   });
 
   group('backend URL', () {
-    test('defaults to ApiConfig.backendUrl (the bot API host)',
-        () async {
+    test('defaults to ApiConfig.backendUrl (the bot API host)', () async {
       expect(ApiConfig.backendUrl, ApiConfig.baseUrl);
       final api = KismApiService();
       expect(api.backendUrl, ApiConfig.backendUrl);
     });
 
-    test('requests target /api/v1 under the configured backend URL',
-        () async {
+    test('requests target /api/v1 under the configured backend URL', () async {
       final api = backend.api()
         ..backendUrl = 'https://kism-backend.example.com';
       await api.backendPost('/grades', {'score': 15});
@@ -281,8 +274,7 @@ void main() {
       );
     });
 
-    test('admin approve posts role/stream/subject to the backend',
-        () async {
+    test('admin approve posts role/stream/subject to the backend', () async {
       await firestore.collection('users').doc('uid-admin').set({
         'uid': 'uid-admin',
         'email': 'admin@test.com',

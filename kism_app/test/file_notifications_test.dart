@@ -99,8 +99,7 @@ void main() {
   }
 
   group('notifyAdmin', () {
-    test('posts to the backend; the server stamps the sender',
-        () async {
+    test('posts to the backend; the server stamps the sender', () async {
       await service.notifyAdmin(
         fileId: 'doc-123',
         fileTitle: 'درس الرياضيات',
@@ -149,8 +148,7 @@ void main() {
       expect(await allDocs(), isEmpty);
     });
 
-    test('throws a clear error when no admin exists (no HTTP call)',
-        () async {
+    test('throws a clear error when no admin exists (no HTTP call)', () async {
       await firestore.collection('users').doc('42').delete();
       await expectLater(
         service.notifyAdmin(
@@ -280,8 +278,7 @@ void main() {
       expect(backend.calls, ['POST /api/v1/notifications/read-all']);
     });
 
-    test('markAllRead posts even when there is nothing unread',
-        () async {
+    test('markAllRead posts even when there is nothing unread', () async {
       await service.markAllRead();
       expect(backend.calls, ['POST /api/v1/notifications/read-all']);
       expect(await service.unreadNotificationsCount().first, 0);
