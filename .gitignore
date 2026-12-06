@@ -2,3 +2,7 @@
 # DATABASE_GUIDE.md يحتوي تفاصيل إعدادات المشروع (قواعد البيانات،
 # خطوات Firebase، بصمة مفتاح التوقيع) ويجب أن يبقى محلياً فقط.
 DATABASE_GUIDE.md
+
+# Python bytecode (never commit)
+__pycache__/
+*.pyc

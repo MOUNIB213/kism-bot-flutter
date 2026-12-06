@@ -1,19 +1,27 @@
-// 3AM3 — Firestore data service (v3.0, Stage 2b).
+// 3AM3 — Firestore data service (v3.0, Stage 2b; v4 backend writes).
 //
-// Covers the Stage 2 collections behind the frozen Stage 1 auth
-// contract:
+// Ecosystem v4: Firestore is a READ-ONLY projection for the client.
+// Reads stay here (users, streams, chats, classFiles, identities);
+// every WRITE goes through the central backend via [KismApiService]
+// (`/api/v1/...`, Firebase ID-token auth) and counts as done ONLY
+// on HTTP 2xx. A service constructed without an api throws a clear
+// error on write instead of touching Firestore.
+//
+// Collections (read shape, unchanged):
 //   * `users` — admin approval queue (status pending / ok / rejected /
 //     banned) on top of the profiles created by [FirebaseAuthService].
 //   * `streams` — `{name, subjects: [string]}` documents, admin-managed.
 //   * `chats` + `messages` — teacher chat. A chat id is deterministic:
 //     `chat_<uidA>_<uidB>` with the two uids sorted alphabetically, so
 //     opening the same conversation twice reuses the same document.
+//     The id is computed by the backend; the client only asks for it.
 //   * `classFiles` — metadata for files uploaded through the
 //     Telegram bot (the bot stores the bytes in the private
 //     channel; the app never touches Firebase Storage — no bucket
 //     exists and Firebase now requires the Blaze plan for one).
-//     New uploads are written with `source: 'bot'` and the bot
-//     file id, unified in the UI with the bot files served by the
+//     New uploads are registered with the backend (POST
+//     /api/v1/files) with `source: 'bot'` and the bot file id,
+//     unified in the UI with the bot files served by the
 //     backend API.
 import 'dart:async';
 
@@ -135,19 +143,29 @@ class FirestoreDataService {
     return db;
   }
 
-  /// Display name of the current user: cached email profile first,
-  /// then the `users` document, then a generic fallback.
-  Future<String> _currentDisplayName(String uid) async {
-    final cached = _authService?.currentEmailUser;
-    final name = (cached?['realName'] as String?)?.trim();
-    if (name != null && name.isNotEmpty) return name;
-    try {
-      final doc =
-          await _firestore?.collection('users').doc(uid).get();
-      final docName = (doc?.data()?['realName'] as String?)?.trim();
-      if (docName != null && docName.isNotEmpty) return docName;
-    } catch (_) {}
-    return 'مستخدم';
+  /// The central backend client ([KismApiService]), or throws a
+  /// clear Arabic error when the service was constructed without
+  /// one. Ecosystem v4: Firestore is a READ-ONLY projection — every
+  /// write below goes through the backend (`/api/v1/...`, Firebase
+  /// ID-token auth) and counts as done ONLY on HTTP 2xx. Never
+  /// falls back to a direct Firestore write.
+  KismApiService _requireBackend() {
+    final api = _api;
+    if (api == null) {
+      throw Exception('الخادم المركزي غير مربوط — لا يمكن حفظ التعديلات.');
+    }
+    return api;
+  }
+
+  /// The id the backend returned for a created document, or throws:
+  /// a write with no id is NOT a success and must never be shown
+  /// as one.
+  static String _createdId(Map<String, dynamic> data) {
+    final id = (data['id'] ?? data['chatId'] ?? data['fileId'])?.toString() ?? '';
+    if (id.isEmpty) {
+      throw Exception('لم يُرجع الخادم معرّف العنصر الجديد.');
+    }
+    return id;
   }
 
   /// True when the caller is an admin: the cached email profile's
@@ -201,12 +219,9 @@ class FirestoreDataService {
   // --- Own profile (v3.1) ---
 
   /// Updates the caller's own profile fields (`realName` / `stream`
-  /// / `subject`) in their `users` document. Works for every
-  /// Firebase user — email/Google AND anonymous Telegram sessions —
-  /// because it writes the document directly (merge-set, so it also
-  /// creates the document when it does not exist yet). Never touches
-  /// `status` or `role` (the rules forbid owners from changing them).
-  /// Returns the updated document (with `id`/`uid`).
+  /// / `subject`). Ecosystem v4: PATCH /api/v1/users/me — the
+  /// server enforces that owners can never change `status` or
+  /// `role`. Returns the updated profile (with `id`/`uid`).
   Future<Map<String, dynamic>> updateOwnProfileFields(
     Map<String, dynamic> fields,
   ) async {
@@ -218,22 +233,23 @@ class FirestoreDataService {
     if (allowed.isEmpty) {
       throw Exception('لا توجد حقول لتحديثها.');
     }
-    final db = _requireFirestore();
-    await db
-        .collection('users')
-        .doc(uid)
-        .set(allowed, SetOptions(merge: true));
-    final doc = await db.collection('users').doc(uid).get();
-    final data = Map<String, dynamic>.from(doc.data() ?? {});
-    data.putIfAbsent('uid', () => doc.id);
-    data['id'] = doc.id;
-    return data;
+    final updated = await _requireBackend().backendUpdateOwnProfile(allowed);
+    final profile = Map<String, dynamic>.from(updated);
+    profile.putIfAbsent('uid', () => uid);
+    profile['id'] = uid;
+    return profile;
   }
 
   /// The bot file id of a `classFiles` document, or `null`.
-  /// Used after [uploadViaBot] to recover the bot file id for a
-  /// grade correction (the upload returns the document id only).
+  /// The id is remembered in memory by [uploadViaBot] (the backend
+  /// registers the metadata and returns its id, so the bot id never
+  /// needs a re-read); the Firestore projection is the fallback
+  /// for documents created before this session.
+  final Map<String, int> _botFileIdByDocId = {};
+
   Future<int?> classFileBotFileId(String docId) async {
+    final cached = _botFileIdByDocId[docId];
+    if (cached != null) return cached;
     final doc =
         await _requireFirestore().collection('classFiles').doc(docId).get();
     final value = doc.data()?['botFileId'];
@@ -255,6 +271,7 @@ class FirestoreDataService {
   }
 
   /// Approves a pending user and sets their role / stream / subject.
+  /// Ecosystem v4: POST /api/v1/admin/users/{uid}/approve.
   Future<void> approveUser(
     String uid, {
     String? role,
@@ -262,7 +279,7 @@ class FirestoreDataService {
     String? subject,
   }) async {
     await _requireAdmin();
-    final update = <String, dynamic>{'status': 'ok'};
+    final update = <String, dynamic>{};
     if (role != null && role.trim().isNotEmpty) {
       update['role'] = role.trim();
     }
@@ -270,31 +287,25 @@ class FirestoreDataService {
       update['stream'] = stream.trim();
     }
     if (subject != null) update['subject'] = subject.trim();
-    await _requireFirestore().collection('users').doc(uid).update(update);
+    await _requireBackend().backendApproveUser(uid, update);
   }
 
+  /// Ecosystem v4: POST /api/v1/admin/users/{uid}/reject.
   Future<void> rejectUser(String uid) async {
     await _requireAdmin();
-    await _requireFirestore()
-        .collection('users')
-        .doc(uid)
-        .update({'status': 'rejected'});
+    await _requireBackend().backendRejectUser(uid);
   }
 
+  /// Ecosystem v4: POST /api/v1/admin/users/{uid}/ban.
   Future<void> banUser(String uid) async {
     await _requireAdmin();
-    await _requireFirestore()
-        .collection('users')
-        .doc(uid)
-        .update({'status': 'banned'});
+    await _requireBackend().backendBanUser(uid);
   }
 
+  /// Ecosystem v4: POST /api/v1/admin/users/{uid}/unban.
   Future<void> unbanUser(String uid) async {
     await _requireAdmin();
-    await _requireFirestore()
-        .collection('users')
-        .doc(uid)
-        .update({'status': 'ok'});
+    await _requireBackend().backendUnbanUser(uid);
   }
 
   // --- Current user profile & admin user management (v3.1) ---
@@ -318,10 +329,10 @@ class FirestoreDataService {
   /// Creates the caller's `users` document when it is missing, for
   /// a Telegram session the bot already authenticated: status is
   /// 'ok' straight away (no admin approval queue — the bot is the
-  /// authenticator). When [telegramId] is given, also links the
-  /// Telegram identity in `identities/tg_<id>` (merge, so the
-  /// realName / role written by [FirebaseAuthService.registerIdentity]
-  /// survive). Never overwrites an existing profile.
+  /// authenticator). Ecosystem v4: POST /api/v1/users/me/
+  /// telegram-profile — the server creates the profile and the
+  /// `identities/tg_<id>` link idempotently, never overwriting an
+  /// existing profile.
   Future<void> ensureTelegramUserProfile({
     required String realName,
     String role = 'student',
@@ -329,30 +340,14 @@ class FirestoreDataService {
     String subject = '',
     int? telegramId,
   }) async {
-    final uid = _requireUid();
-    final db = _requireFirestore();
-    final ref = db.collection('users').doc(uid);
-    final existing = await ref.get();
-    if (!existing.exists) {
-      await ref.set({
-        'uid': uid,
-        'email': '',
-        'realName': realName.trim(),
-        'role': role.trim(),
-        'stream': stream.trim(),
-        'subject': subject.trim(),
-        'status': 'ok',
-        'provider': 'telegram',
-        'telegramId': telegramId,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-    }
-    if (telegramId != null) {
-      await db.collection('identities').doc('tg_$telegramId').set({
-        'firebaseUid': uid,
-        'telegramId': telegramId,
-      }, SetOptions(merge: true));
-    }
+    _requireUid();
+    await _requireBackend().backendEnsureTelegramProfile({
+      'realName': realName.trim(),
+      'role': role.trim(),
+      'stream': stream.trim(),
+      'subject': subject.trim(),
+      if (telegramId != null) 'telegramId': telegramId,
+    });
   }
 
   /// Live list of all users, newest first (sorted in memory — no
@@ -371,30 +366,28 @@ class FirestoreDataService {
   }
 
   /// Changes a user's role (and subject, for teachers). Admin only.
+  /// Ecosystem v4: PATCH /api/v1/admin/users/{uid}.
   Future<void> setUserRole(String uid, String role, String subject) async {
     await _requireAdmin();
     final cleanRole = role.trim();
     if (cleanRole.isEmpty) {
       throw Exception('اختر دور المستخدم.');
     }
-    await _requireFirestore().collection('users').doc(uid).update({
+    await _requireBackend().backendUpdateUser(uid, {
       'role': cleanRole,
       'subject': subject.trim(),
     });
   }
 
   /// Changes a user's status ('ok' / 'banned' / 'rejected').
-  /// Admin only.
+  /// Admin only. Ecosystem v4: PATCH /api/v1/admin/users/{uid}.
   Future<void> setUserStatus(String uid, String status) async {
     await _requireAdmin();
     const allowed = {'ok', 'banned', 'rejected'};
     if (!allowed.contains(status)) {
       throw Exception('حالة غير صالحة.');
     }
-    await _requireFirestore()
-        .collection('users')
-        .doc(uid)
-        .update({'status': status});
+    await _requireBackend().backendUpdateUser(uid, {'status': status});
   }
 
   // --- Streams & subjects (admin writes, everyone reads) ---
@@ -405,38 +398,35 @@ class FirestoreDataService {
     return db.collection('streams').snapshots().map(_docsWithId);
   }
 
+  /// Ecosystem v4: POST /api/v1/streams/{id}/subjects.
   Future<void> addSubject(String streamId, String subject) async {
     await _requireAdmin();
     final clean = subject.trim();
     if (clean.isEmpty) throw Exception('أدخل اسم المادة.');
-    await _requireFirestore().collection('streams').doc(streamId).update({
-      'subjects': FieldValue.arrayUnion([clean]),
-    });
+    await _requireBackend().backendAddSubject(streamId, clean);
   }
 
+  /// Ecosystem v4: DELETE /api/v1/streams/{id}/subjects.
   Future<void> removeSubject(String streamId, String subject) async {
     await _requireAdmin();
-    await _requireFirestore().collection('streams').doc(streamId).update({
-      'subjects': FieldValue.arrayRemove([subject]),
-    });
+    await _requireBackend().backendRemoveSubject(streamId, subject);
   }
 
-  /// Creates a stream document and returns its id.
+  /// Creates a stream and returns its id. Ecosystem v4:
+  /// POST /api/v1/streams — the id comes from the backend response.
   Future<String> createStream(String name) async {
     await _requireAdmin();
     final clean = name.trim();
     if (clean.isEmpty) throw Exception('أدخل اسم الشعبة.');
-    final ref = await _requireFirestore().collection('streams').add({
-      'name': clean,
-      'subjects': <String>[],
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    return ref.id;
+    final data =
+        await _requireBackend().backendCreateStream({'name': clean});
+    return _createdId(data);
   }
 
+  /// Ecosystem v4: DELETE /api/v1/streams/{id}.
   Future<void> deleteStream(String streamId) async {
     await _requireAdmin();
-    await _requireFirestore().collection('streams').doc(streamId).delete();
+    await _requireBackend().backendDeleteStream(streamId);
   }
 
   /// Subjects of the stream named [stream] (for filter lists).
@@ -458,9 +448,12 @@ class FirestoreDataService {
 
   // --- Chat ---
 
-  /// Returns the deterministic chat id with the teacher, creating
-  /// the chat document on first use. Throws
-  /// [TeacherChatNotActivated] when the teacher has no
+  /// Returns the deterministic chat id with the teacher. The
+  /// teacher's Firebase uid is resolved from the read-only
+  /// `identities/tg_<id>` projection; the chat document itself is
+  /// created by the backend (POST /api/v1/chats), which computes
+  /// the same deterministic id (`chat_<uidA>_<uidB>`, uids sorted).
+  /// Throws [TeacherChatNotActivated] when the teacher has no
   /// `identities/tg_<id>` document yet (i.e. never opened the app
   /// with a Telegram session, so no Firebase uid exists to chat with).
   Future<String> getOrCreateChatWithTeacher({
@@ -480,68 +473,34 @@ class FirestoreDataService {
     if (teacherUid == uid) {
       throw Exception('لا يمكنك مراسلة نفسك.');
     }
-    final parts = [uid, teacherUid]..sort();
-    final chatId = 'chat_${parts[0]}_${parts[1]}';
-    final myName = await _currentDisplayName(uid);
-    final ref = db.collection('chats').doc(chatId);
-    final existing = await ref.get();
-    if (!existing.exists) {
-      await ref.set({
-        'participantUids': parts,
-        'participantKeys': parts,
-        'participantNames': {uid: myName, teacherUid: teacherName},
-        'lastMessage': '',
-        'lastMessageAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-    } else {
-      // Keep the teacher's display name fresh without touching the
-      // last message.
-      await ref.set({
-        'participantNames': {teacherUid: teacherName},
-      }, SetOptions(merge: true));
-    }
-    return chatId;
+    final data = await _requireBackend().backendCreateChat({
+      'teacherUid': teacherUid,
+      'teacherName': teacherName,
+    });
+    return _createdId(data);
   }
 
   /// Same as [getOrCreateChatWithTeacher] but taking the teacher's
   /// Firebase uid directly (v3.1: the teachers directory now lives
-  /// in Firestore, so no Telegram id lookup is needed). Throws
-  /// when the teacher uid is the caller's own.
+  /// in Firestore, so no Telegram id lookup is needed). Ecosystem
+  /// v4: POST /api/v1/chats. Throws when the teacher uid is the
+  /// caller's own.
   Future<String> getOrCreateChatWithUid({
     required String teacherUid,
     required String teacherName,
   }) async {
     final uid = _requireUid();
-    final db = _requireFirestore();
     if (teacherUid.isEmpty) {
       throw Exception('معرّف الأستاذ غير متوفر.');
     }
     if (teacherUid == uid) {
       throw Exception('لا يمكنك مراسلة نفسك.');
     }
-    final parts = [uid, teacherUid]..sort();
-    final chatId = 'chat_${parts[0]}_${parts[1]}';
-    final myName = await _currentDisplayName(uid);
-    final ref = db.collection('chats').doc(chatId);
-    final existing = await ref.get();
-    if (!existing.exists) {
-      await ref.set({
-        'participantUids': parts,
-        'participantKeys': parts,
-        'participantNames': {uid: myName, teacherUid: teacherName},
-        'lastMessage': '',
-        'lastMessageAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-    } else {
-      // Keep the teacher's display name fresh without touching the
-      // last message.
-      await ref.set({
-        'participantNames': {teacherUid: teacherName},
-      }, SetOptions(merge: true));
-    }
-    return chatId;
+    final data = await _requireBackend().backendCreateChat({
+      'teacherUid': teacherUid,
+      'teacherName': teacherName,
+    });
+    return _createdId(data);
   }
 
   /// Live list of the current user's chats, newest first
@@ -591,49 +550,24 @@ class FirestoreDataService {
     });
   }
 
+  /// Sends a message. Ecosystem v4: POST /api/v1/chats/{id}/
+  /// messages — the server stamps the sender (from the Firebase ID
+  /// token) and updates the chat's last message. The message is
+  /// shown as sent ONLY after the backend answers 2xx; on failure
+  /// the caller keeps the text and shows the error.
   Future<void> sendMessage(String chatId, String text) async {
-    final uid = _requireUid();
+    _requireUid();
     final clean = text.trim();
     if (clean.isEmpty) throw Exception('اكتب رسالتك أولاً.');
-    final db = _requireFirestore();
-    final myName = await _currentDisplayName(uid);
-    final now = FieldValue.serverTimestamp();
-    await db.collection('chats').doc(chatId).collection('messages').add({
-      'senderUid': uid,
-      'senderName': myName,
-      'text': clean,
-      'createdAt': now,
-      'readBy': [uid],
-    });
-    await db.collection('chats').doc(chatId).set({
-      'lastMessage': clean,
-      'lastMessageAt': now,
-      'updatedAt': now,
-    }, SetOptions(merge: true));
+    await _requireBackend().backendSendChatMessage(chatId, clean);
   }
 
   /// Marks every message not sent by the current user as read.
+  /// Ecosystem v4: POST /api/v1/chats/{id}/read. Best-effort —
+  /// callers already swallow failures.
   Future<void> markRead(String chatId) async {
-    final uid = _requireUid();
-    final db = _requireFirestore();
-    final snap = await db
-        .collection('chats')
-        .doc(chatId)
-        .collection('messages')
-        .get();
-    final batch = db.batch();
-    var pending = 0;
-    for (final doc in snap.docs) {
-      final data = doc.data();
-      if (data['senderUid'] == uid) continue;
-      final readBy = (data['readBy'] as List?) ?? const [];
-      if (readBy.map((e) => e.toString()).contains(uid)) continue;
-      batch.update(doc.reference, {
-        'readBy': FieldValue.arrayUnion([uid]),
-      });
-      pending++;
-    }
-    if (pending > 0) await batch.commit();
+    _requireUid();
+    await _requireBackend().backendMarkChatRead(chatId);
   }
 
   /// Live total of unread messages across all of the current user's
@@ -704,13 +638,16 @@ class FirestoreDataService {
 
   // --- Class files (Telegram bot) ---
 
-  /// Uploads [file] to the bot and creates the `classFiles`
-  /// document with `source: 'bot'`. Returns the document id, or
-  /// `null` when the uploaded file could not be found in the bot's
-  /// list afterwards (the upload endpoint returns only
-  /// `{"ok": true}`, so the new row is matched as the newest entry
-  /// with the same title + subject) — the file is still on the bot
-  /// and visible through the bot list, so the caller refreshes it.
+  /// Uploads [file] to the bot and registers the `classFiles`
+  /// metadata with the backend (POST /api/v1/files). The bytes
+  /// still live in the bot's private Telegram channel; the backend
+  /// stores the metadata (`source: 'bot'`) so it appears in the
+  /// Firestore projection. Returns the metadata id, or `null` when
+  /// the uploaded file could not be found in the bot's list
+  /// afterwards (the upload endpoint returns only `{"ok": true}`,
+  /// so the new row is matched as the newest entry with the same
+  /// title + subject) — the file is still on the bot and visible
+  /// through the bot list, so the caller refreshes it.
   /// Requires the admin to have linked the bot's private storage
   /// channel, otherwise the bot answers 400.
   Future<String?> uploadViaBot({
@@ -718,7 +655,7 @@ class FirestoreDataService {
     required String subject,
     required PlatformFile file,
   }) async {
-    final uid = _requireUid();
+    _requireUid();
     final cleanTitle = title.trim();
     if (cleanTitle.isEmpty) throw Exception('أدخل عنوان الملف.');
     if (subject.trim().isEmpty) throw Exception('اختر المادة.');
@@ -733,21 +670,25 @@ class FirestoreDataService {
       subject: subject.trim(),
     );
     if (botId == null) return null;
-    final myName = await _currentDisplayName(uid);
-    final ref = await _requireFirestore().collection('classFiles').add({
+    final data = await _requireBackend().backendRegisterFile({
+      // Gap-1 fix: the pre-fix body (category '', uploaderName,
+      // uploaderUid, source, botFileId, storagePath, downloadUrl,
+      // fileName) was a 422 — FileCreate requires `file_id` and a
+      // category of shared|lesson|correction|other, and has no
+      // uploader/source fields (the uploader comes from the token).
+      // The bot's file row id is the only id the app has: it is
+      // registered as `file_id` (string) and `storage_msg_id` (int).
       'title': cleanTitle,
       'subject': subject.trim(),
-      'category': '',
-      'uploaderName': myName,
-      'uploaderUid': uid,
-      'source': 'bot',
-      'botFileId': botId,
-      'storagePath': null,
-      'downloadUrl': null,
-      'fileName': file.name,
-      'createdAt': FieldValue.serverTimestamp(),
+      'category': 'shared',
+      'file_id': botId.toString(),
+      'storage_msg_id': botId,
+      'file_name': file.name,
     });
-    return ref.id;
+    final docId = (data['id'] ?? data['fileId'])?.toString();
+    if (docId == null || docId.isEmpty) return null;
+    _botFileIdByDocId[docId] = botId;
+    return docId;
   }
 
   /// Newest bot file id with this title + subject, or `null`.

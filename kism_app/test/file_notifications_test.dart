@@ -1,19 +1,25 @@
-// 3AM3 — FileNotificationsService tests (v3.1).
+// 3AM3 — FileNotificationsService tests (v3.1; v4 backend writes).
 //
 // FakeFirebaseFirestore + MockFirebaseAuth, same doubles as the
-// FirestoreDataService tests. Covers notifyAdmin (doc shape +
-// defaults + validation), unread count, watch order, mark read /
-// mark all read.
+// FirestoreDataService tests.
+//
+// Ecosystem v4: reads still come from the Firestore projection
+// (seeded directly here), but notifyAdmin / mark read go through
+// the central backend — tests assert the exact `/api/v1` request
+// and that the fake Firestore projection is left untouched.
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kism_app/services/file_notifications_service.dart';
 
+import 'backend_test_helpers.dart';
+
 void main() {
   late FakeFirebaseFirestore firestore;
   late MockFirebaseAuth auth;
   late FileNotificationsService service;
+  late BackendStub backend;
 
   Future<void> signInAs({
     required String uid,
@@ -30,11 +36,13 @@ void main() {
     service = FileNotificationsService(
       firestore: firestore,
       auth: auth,
+      api: backend.api(),
     );
   }
 
   setUp(() async {
     firestore = FakeFirebaseFirestore();
+    backend = BackendStub();
     await signInAs(uid: 'uid-student', email: 'student@test.com');
     await firestore.collection('users').doc('uid-student').set({
       'uid': 'uid-student',
@@ -42,6 +50,17 @@ void main() {
       'realName': 'أمين بن علي',
       'role': 'student',
       'stream': '3AM3',
+      'subject': '',
+      'status': 'ok',
+    });
+    // The admin the notification is addressed to: the doc id is
+    // the admin's backend user id (v4 projection).
+    await firestore.collection('users').doc('42').set({
+      'uid': '42',
+      'email': 'admin@test.com',
+      'realName': 'الأدمن',
+      'role': 'admin',
+      'stream': '',
       'subject': '',
       'status': 'ok',
     });
@@ -56,8 +75,31 @@ void main() {
     }).toList();
   }
 
+  Future<String> seedNotification({
+    required String fileId,
+    required String fileTitle,
+    String type = 'request',
+    String message = 'رسالة.',
+    bool read = false,
+    DateTime? createdAt,
+  }) async {
+    final ref = await firestore.collection('fileNotifications').add({
+      'fileId': fileId,
+      'fileTitle': fileTitle,
+      'fromUid': 'uid-student',
+      'fromName': 'أمين بن علي',
+      'type': type,
+      'message': message,
+      'createdAt': Timestamp.fromDate(
+        createdAt ?? DateTime(2026, 12, 5, 10, 0),
+      ),
+      'read': read,
+    });
+    return ref.id;
+  }
+
   group('notifyAdmin', () {
-    test('writes the doc with the exact schema and read:false',
+    test('posts to the backend; the server stamps the sender',
         () async {
       await service.notifyAdmin(
         fileId: 'doc-123',
@@ -66,20 +108,27 @@ void main() {
         message: 'أريد هذا الملف من فضلك.',
       );
 
-      final docs = await allDocs();
-      expect(docs, hasLength(1));
-      final doc = docs.first;
-      expect(doc['fileId'], 'doc-123');
-      expect(doc['fileTitle'], 'درس الرياضيات');
-      expect(doc['fromUid'], 'uid-student');
-      expect(doc['fromName'], 'أمين بن علي');
-      expect(doc['type'], 'request');
-      expect(doc['message'], 'أريد هذا الملف من فضلك.');
-      expect(doc['read'], isFalse);
-      expect(doc['createdAt'], isA<Timestamp>());
+      expect(backend.calls, ['POST /api/v1/notifications']);
+      // Gap-1 fix: the canonical NotificationCreate body — the old
+      // {fileId, fileTitle, type, message} body was a 422 (no
+      // user_id/title). The admin id comes from the `users`
+      // projection (doc '42' seeded in setUp).
+      expect(backend.bodies.single, {
+        'user_id': 42,
+        'title': 'درس الرياضيات',
+        'body': 'أريد هذا الملف من فضلك.',
+        'kind': 'request',
+        'payload': {'fileId': 'doc-123', 'fromUid': 'uid-student'},
+      });
+      expect(
+        backend.requests.single.headers['Authorization'],
+        'Bearer firebase-id-token-test',
+      );
+      // No direct Firestore write was attempted.
+      expect(await allDocs(), isEmpty);
     });
 
-    test('falls back to "مستخدم" when no profile name exists',
+    test('works without a profile document (server derives the name)',
         () async {
       await firestore.collection('users').doc('uid-student').delete();
       await service.notifyAdmin(
@@ -89,10 +138,37 @@ void main() {
         message: 'الرابط لا يعمل.',
       );
 
-      final docs = await allDocs();
-      expect(docs.first['fromName'], 'مستخدم');
-      expect(docs.first['fileId'], '7');
-      expect(docs.first['type'], 'report');
+      expect(backend.calls, ['POST /api/v1/notifications']);
+      expect(backend.bodies.single['user_id'], 42);
+      expect(backend.bodies.single['title'], 'ملف بلا اسم');
+      expect(backend.bodies.single['kind'], 'report');
+      expect(backend.bodies.single['payload'], {
+        'fileId': '7',
+        'fromUid': 'uid-student',
+      });
+      expect(await allDocs(), isEmpty);
+    });
+
+    test('throws a clear error when no admin exists (no HTTP call)',
+        () async {
+      await firestore.collection('users').doc('42').delete();
+      await expectLater(
+        service.notifyAdmin(
+          fileId: 'doc-1',
+          fileTitle: 'درس',
+          type: 'request',
+          message: 'رسالة.',
+        ),
+        throwsA(
+          isA<Exception>().having(
+            (e) => e.toString(),
+            'message',
+            contains('الأدمن'),
+          ),
+        ),
+      );
+      expect(backend.requests, isEmpty);
+      expect(await allDocs(), isEmpty);
     });
 
     test('rejects an empty message', () async {
@@ -105,6 +181,7 @@ void main() {
         ),
         throwsA(isA<Exception>()),
       );
+      expect(backend.requests, isEmpty);
       expect(await allDocs(), isEmpty);
     });
 
@@ -118,6 +195,7 @@ void main() {
         ),
         throwsA(isA<Exception>()),
       );
+      expect(backend.requests, isEmpty);
       expect(await allDocs(), isEmpty);
     });
 
@@ -126,6 +204,7 @@ void main() {
       final noUser = FileNotificationsService(
         firestore: firestore,
         auth: signedOut,
+        api: backend.api(),
       );
       await expectLater(
         noUser.notifyAdmin(
@@ -136,33 +215,26 @@ void main() {
         ),
         throwsA(isA<Exception>()),
       );
+      expect(backend.requests, isEmpty);
     });
   });
 
   group('watchAdminNotifications', () {
     test('emits newest first', () async {
-      await firestore.collection('fileNotifications').add({
-        'fileId': 'old',
-        'fileTitle': 'قديم',
-        'fromUid': 'uid-student',
-        'fromName': 'أمين بن علي',
-        'type': 'request',
-        'message': 'الأول.',
-        'createdAt':
-            Timestamp.fromDate(DateTime(2026, 12, 1, 10, 0)),
-        'read': true,
-      });
-      await firestore.collection('fileNotifications').add({
-        'fileId': 'new',
-        'fileTitle': 'جديد',
-        'fromUid': 'uid-student',
-        'fromName': 'أمين بن علي',
-        'type': 'report',
-        'message': 'الثاني.',
-        'createdAt':
-            Timestamp.fromDate(DateTime(2026, 12, 5, 10, 0)),
-        'read': false,
-      });
+      await seedNotification(
+        fileId: 'old',
+        fileTitle: 'قديم',
+        message: 'الأول.',
+        read: true,
+        createdAt: DateTime(2026, 12, 1, 10, 0),
+      );
+      await seedNotification(
+        fileId: 'new',
+        fileTitle: 'جديد',
+        type: 'report',
+        message: 'الثاني.',
+        createdAt: DateTime(2026, 12, 5, 10, 0),
+      );
 
       final first = await service.watchAdminNotifications().first;
       expect(first.map((d) => d['fileId']).toList(), ['new', 'old']);
@@ -170,14 +242,9 @@ void main() {
   });
 
   group('unread count and mark read', () {
-    test('counts unread, then clears after mark read', () async {
-      await service.notifyAdmin(
-        fileId: 'a',
-        fileTitle: 'ملف أ',
-        type: 'request',
-        message: 'أريده.',
-      );
-      await service.notifyAdmin(
+    test('counts unread from the projection', () async {
+      await seedNotification(fileId: 'a', fileTitle: 'ملف أ');
+      await seedNotification(
         fileId: 'b',
         fileTitle: 'ملف ب',
         type: 'report',
@@ -185,21 +252,38 @@ void main() {
       );
 
       expect(await service.unreadNotificationsCount().first, 2);
-
-      final docs = await allDocs();
-      final firstId = docs.first['id'] as String;
-      await service.markNotificationRead(firstId);
-      expect(await service.unreadNotificationsCount().first, 1);
-
-      await service.markAllRead();
-      expect(await service.unreadNotificationsCount().first, 0);
-      final after = await allDocs();
-      expect(after.every((d) => d['read'] == true), isTrue);
     });
 
-    test('markAllRead is a no-op when there is nothing unread',
+    test('markNotificationRead posts to the backend', () async {
+      final id = await seedNotification(fileId: 'a', fileTitle: 'ملف أ');
+      await seedNotification(fileId: 'b', fileTitle: 'ملف ب');
+
+      await service.markNotificationRead(id);
+      expect(
+        backend.calls,
+        ['POST /api/v1/notifications/$id/read'],
+      );
+      // The projection is untouched by the client; once the backend
+      // write lands, the count drops.
+      await firestore
+          .collection('fileNotifications')
+          .doc(id)
+          .update({'read': true});
+      expect(await service.unreadNotificationsCount().first, 1);
+    });
+
+    test('markAllRead posts to the backend', () async {
+      await seedNotification(fileId: 'a', fileTitle: 'ملف أ');
+      await seedNotification(fileId: 'b', fileTitle: 'ملف ب');
+
+      await service.markAllRead();
+      expect(backend.calls, ['POST /api/v1/notifications/read-all']);
+    });
+
+    test('markAllRead posts even when there is nothing unread',
         () async {
       await service.markAllRead();
+      expect(backend.calls, ['POST /api/v1/notifications/read-all']);
       expect(await service.unreadNotificationsCount().first, 0);
     });
   });

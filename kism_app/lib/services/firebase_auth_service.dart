@@ -28,6 +28,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 import '../config/firebase_options.dart';
+import 'api_service.dart';
 
 class EmailAuthResult {
   final String status; // 'ok' | 'pending' | 'rejected' | 'banned' | 'not_configured' | 'error'
@@ -55,9 +56,11 @@ class FirebaseAuthService {
     FirebaseAuth? auth,
     FirebaseFirestore? firestore,
     GoogleTokenSupplier? googleTokenSupplier,
+    KismApiService? api,
   })  : _authOverride = auth,
         _firestoreOverride = firestore,
-        _googleTokenSupplier = googleTokenSupplier;
+        _googleTokenSupplier = googleTokenSupplier,
+        _api = api;
 
   static bool get isConfigured => FirebaseOptionsConfig.isConfigured;
 
@@ -69,6 +72,14 @@ class FirebaseAuthService {
   final FirebaseAuth? _authOverride;
   final FirebaseFirestore? _firestoreOverride;
   final GoogleTokenSupplier? _googleTokenSupplier;
+
+  /// Central backend client (ecosystem v4). When set,
+  /// [updateProfileFields] writes through the backend
+  /// (PATCH /api/v1/users/me); when null it keeps the legacy direct
+  /// Firestore update (used by the existing auth tests and by any
+  /// caller that never wires an api — production always wires one
+  /// via ProfileScreen).
+  final KismApiService? _api;
 
   /// True when Firebase values are pasted, or when test doubles were
   /// injected (injected doubles imply a configured backend in tests).
@@ -522,8 +533,11 @@ class FirebaseAuthService {
   /// and refreshes the cached profile. Only `realName`, `stream`
   /// and `subject` may change — the Firestore rules reject touching
   /// `status` / `role`, so any other key is silently dropped.
-  /// Returns the updated profile. Throws when Firebase is not
-  /// configured or nobody is signed in. This is the path the
+  /// Ecosystem v4: when an api is wired the write goes through the
+  /// backend (PATCH /api/v1/users/me) and counts as done ONLY on
+  /// HTTP 2xx; without an api it keeps the legacy direct Firestore
+  /// update. Returns the updated profile. Throws when Firebase is
+  /// not configured or nobody is signed in. This is the path the
   /// profile screen uses for email users: the bot's
   /// `/api/onboarding/name` needs a Telegram session token, which
   /// email/Google users do not have.
@@ -542,6 +556,26 @@ class FirebaseAuthService {
     }
     if (allowed.isEmpty) {
       throw Exception('لا توجد حقول لتحديثها.');
+    }
+    final api = _api;
+    if (api != null) {
+      final updated = await api.backendUpdateOwnProfile(allowed);
+      final cached = _cachedEmailUser;
+      // Gap-1 fix: the backend answers snake_case UserOut
+      // (real_name, roles) — normalize it through _userMap before
+      // merging, or the stale cached camelCase `realName` would
+      // shadow the just-saved name.
+      final merged = <String, dynamic>{
+        if (cached != null) ...cached,
+        ..._userMap(user, updated),
+        'uid': user.uid,
+      };
+      _cacheUser(user.uid, _userMap(user, merged));
+      final current = currentEmailUser;
+      if (current == null) {
+        throw Exception('تعذّر قراءة ملف الحساب بعد الحفظ.');
+      }
+      return current;
     }
     await _firestore.collection('users').doc(user.uid).update(allowed);
     await _refreshCachedUser();
@@ -599,12 +633,33 @@ class FirebaseAuthService {
     return {
       'uid': user.uid,
       'email': (data['email'] as String?) ?? user.email ?? '',
-      'realName': (data['realName'] as String?) ?? user.displayName ?? '',
-      'role': (data['role'] as String?) ?? 'student',
+      // Gap-1 fix: the backend's UserOut answers snake_case
+      // (`real_name`, `roles: [...]`) while the Firestore projection
+      // uses camelCase (`realName`, `role`). Accept both, or a
+      // profile saved through the backend would read back with a
+      // stale/empty name and the default 'student' role.
+      'realName': (data['realName'] as String?) ??
+          (data['real_name'] as String?) ??
+          user.displayName ??
+          '',
+      'role': (data['role'] as String?) ??
+          _firstRole(data['roles']) ??
+          'student',
       'stream': (data['stream'] as String?) ?? '',
       'subject': (data['subject'] as String?) ?? '',
       'status': (data['status'] as String?) ?? 'pending',
     };
+  }
+
+  /// First non-empty entry of a backend `roles` list, or `null`.
+  static String? _firstRole(dynamic roles) {
+    if (roles is List) {
+      for (final entry in roles) {
+        final value = entry.toString().trim();
+        if (value.isNotEmpty) return value;
+      }
+    }
+    return null;
   }
 
   /// Reads `users/{uid}` and maps its `status` to an [EmailAuthResult].

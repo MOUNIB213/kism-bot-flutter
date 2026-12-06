@@ -51,18 +51,25 @@ class _HomeShellState extends State<HomeShell> {
   late final FirestoreDataService _data =
       FirestoreDataService(authService: _firebase, api: widget.api);
   late final GradesService _gradesSvc =
-      GradesService(authService: _firebase);
+      GradesService(authService: _firebase, backend: widget.api);
   late final AnnouncementsService _announcementsSvc =
-      AnnouncementsService(authService: _firebase);
+      AnnouncementsService(authService: _firebase, backend: widget.api);
   late final TeachersService _teachersSvc =
-      TeachersService(authService: _firebase);
+      TeachersService(authService: _firebase, backend: widget.api);
   late final AdminStatsService _statsSvc =
-      AdminStatsService(authService: _firebase);
+      AdminStatsService(authService: _firebase, backend: widget.api);
   late final ChannelsConfigService _channelsSvc =
-      ChannelsConfigService(authService: _firebase);
+      ChannelsConfigService(authService: _firebase, backend: widget.api);
   late final FileNotificationsService _notifications =
-      FileNotificationsService(authService: _firebase);
+      FileNotificationsService(api: widget.api);
   bool _loading = true;
+
+  /// True after a write failed with a transport error (backend
+  /// unreachable): the banner below the tabs tells the user that
+  /// edits will not save until the connection is back. Cleared by
+  /// the next successful write ([_success]) or a successful manual
+  /// retry. Driven by real failures only — never by a probe.
+  bool _backendDegraded = false;
   int _tabIndex = 0;
   Map<String, dynamic> _user = {};
   Map<String, dynamic> _channels = {};
@@ -288,10 +295,72 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  /// Animated success confirmation (v3.1 success overlay).
+  /// Error path for every write in this shell: shows the error
+  /// (the input stays untouched — callers only clear/pop after
+  /// success) and, when the backend itself is unreachable
+  /// ([ApiException.isOffline]), raises the degraded banner so the
+  /// user knows edits will not save until the connection is back.
+  void _handleWriteError(Object e) {
+    if (e is ApiException && e.isOffline) {
+      if (mounted) setState(() => _backendDegraded = true);
+    }
+    _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
+  }
+
+  /// Animated success confirmation (v3.1 success overlay). Shown
+  /// ONLY after the backend answered 2xx (every caller awaits the
+  /// write first). Also clears the degraded banner: a write just
+  /// succeeded, so the backend is reachable again.
   void _success(String msg) {
     if (!mounted) return;
+    setState(() => _backendDegraded = false);
     unawaited(showSuccessOverlay(context, message: msg));
+  }
+
+  /// Manual retry from the degraded banner: probes the backend
+  /// health endpoint. A healthy answer clears the banner; anything
+  /// else leaves it up with an error note.
+  Future<void> _retryBackend() async {
+    final ok = await widget.api.checkBackendHealth();
+    if (!mounted) return;
+    if (ok) {
+      setState(() => _backendDegraded = false);
+      _snack('عاد الاتصال بالخادم المركزي.');
+    } else {
+      _snack('الخادم المركزي ما زال غير متاح.', error: true);
+    }
+  }
+
+  /// Slim offline/degraded banner, shown under the tabs while the
+  /// backend is unreachable. Reads keep working from the Firestore
+  /// projection; writes fail loudly instead of pretending success.
+  Widget _backendDegradedBanner() {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: scheme.error.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(AppTokens.radiusField),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.cloud_off_rounded, color: scheme.error, size: 20),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'الخادم المركزي غير متاح حالياً — لن تُحفظ التعديلات حتى عودة الاتصال.',
+              ),
+            ),
+            TextButton(
+              onPressed: _retryBackend,
+              child: const Text('إعادة المحاولة'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _handleLogout() async {
@@ -348,7 +417,7 @@ class _HomeShellState extends State<HomeShell> {
                 if (ctx.mounted) Navigator.pop(ctx);
                 _success('تم حفظ اسمك الحقيقي بنجاح!');
               } catch (e) {
-                _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
+                _handleWriteError(e);
               }
             },
           ),
@@ -450,7 +519,7 @@ class _HomeShellState extends State<HomeShell> {
                     if (ctx.mounted) Navigator.pop(ctx);
                     _success('تم رفع الملف بنجاح!');
                   } catch (e) {
-                    _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
+                    _handleWriteError(e);
                   }
                 },
               ),
@@ -582,6 +651,7 @@ class _HomeShellState extends State<HomeShell> {
               onSelected: (i) => setState(() => _tabIndex = i),
             ),
           ),
+          if (_backendDegraded) _backendDegradedBanner(),
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
@@ -1300,7 +1370,7 @@ class _HomeShellState extends State<HomeShell> {
         ),
       );
     } catch (e) {
-      _snack(e.toString().replaceFirst('Exception: ', ''), error: true);
+      _handleWriteError(e);
     }
   }
 
@@ -1311,6 +1381,10 @@ class _HomeShellState extends State<HomeShell> {
     String? selectedStudentUid =
         _students.isNotEmpty ? _students.first['id'] as String? : null;
     PlatformFile? corrFile;
+    // Sync-pending: true while the correction upload + backend grade
+    // write are in flight; the button shows its spinner and the
+    // form stays untouched until the backend answers 2xx.
+    bool saving = false;
 
     return StatefulBuilder(
       builder: (ctx, setLocal) => ListView(
@@ -1421,7 +1495,10 @@ class _HomeShellState extends State<HomeShell> {
                     SecondaryButton(
                       label: 'حفظ النقطة',
                       icon: Icons.save_rounded,
-                      onPressed: () async {
+                      isLoading: saving,
+                      onPressed: saving
+                          ? null
+                          : () async {
                         final score = double.tryParse(
                           scoreCtrl.text.replaceAll(',', '.'),
                         );
@@ -1431,6 +1508,7 @@ class _HomeShellState extends State<HomeShell> {
                           _snack('أكمل بيانات النقطة بشكل صحيح.', error: true);
                           return;
                         }
+                        setLocal(() => saving = true);
                         try {
                           // v3.1: the correction file (if any) is
                           // uploaded to the file pipe first; only its
@@ -1467,10 +1545,9 @@ class _HomeShellState extends State<HomeShell> {
                           );
                           _success('تم حفظ النقطة بنجاح!');
                         } catch (e) {
-                          _snack(
-                            e.toString().replaceFirst('Exception: ', ''),
-                            error: true,
-                          );
+                          _handleWriteError(e);
+                        } finally {
+                          setLocal(() => saving = false);
                         }
                       },
                     ),
@@ -1527,6 +1604,8 @@ class _HomeShellState extends State<HomeShell> {
     final titleCtrl = TextEditingController();
     final bodyCtrl = TextEditingController();
     String mode = 'all';
+    // Sync-pending: true while the backend publish is in flight.
+    bool publishing = false;
 
     return StatefulBuilder(
       builder: (ctx, setLocal) => ListView(
@@ -1574,11 +1653,15 @@ class _HomeShellState extends State<HomeShell> {
                   PrimaryButton(
                     label: 'نشر الإعلان الآن',
                     icon: Icons.campaign_rounded,
-                    onPressed: () async {
+                    isLoading: publishing,
+                    onPressed: publishing
+                        ? null
+                        : () async {
                       if (titleCtrl.text.trim().isEmpty ||
                           bodyCtrl.text.trim().isEmpty) {
                         return;
                       }
+                      setLocal(() => publishing = true);
                       try {
                         // v3.1: announcements live in Firestore;
                         // per-student targeting is gone — 'all' or
@@ -1595,10 +1678,9 @@ class _HomeShellState extends State<HomeShell> {
                         );
                         _success('تم نشر الإعلان بنجاح!');
                       } catch (e) {
-                        _snack(
-                          e.toString().replaceFirst('Exception: ', ''),
-                          error: true,
-                        );
+                        _handleWriteError(e);
+                      } finally {
+                        setLocal(() => publishing = false);
                       }
                     },
                   ),
@@ -1829,10 +1911,7 @@ class _HomeShellState extends State<HomeShell> {
                             );
                             _success('تم تحديث دور المستخدم.');
                           } catch (e) {
-                            _snack(
-                              e.toString().replaceFirst('Exception: ', ''),
-                              error: true,
-                            );
+                            _handleWriteError(e);
                           }
                         },
                       ),
@@ -1859,10 +1938,7 @@ class _HomeShellState extends State<HomeShell> {
                                   : 'تم حظر المستخدم.',
                             );
                           } catch (e) {
-                            _snack(
-                              e.toString().replaceFirst('Exception: ', ''),
-                              error: true,
-                            );
+                            _handleWriteError(e);
                           }
                         },
                       ),
@@ -1964,10 +2040,7 @@ class _HomeShellState extends State<HomeShell> {
                               await _data.rejectUser(uid);
                               _success('تم رفض طلب التسجيل.');
                             } catch (e) {
-                              _snack(
-                                e.toString().replaceFirst('Exception: ', ''),
-                                error: true,
-                              );
+                              _handleWriteError(e);
                             }
                           },
                         ),
@@ -2046,10 +2119,7 @@ class _HomeShellState extends State<HomeShell> {
                   if (ctx.mounted) Navigator.pop(ctx);
                   _success('تم قبول المستخدم.');
                 } catch (e) {
-                  _snack(
-                    e.toString().replaceFirst('Exception: ', ''),
-                    error: true,
-                  );
+                  _handleWriteError(e);
                 }
               },
             ),
@@ -2132,10 +2202,7 @@ class _HomeShellState extends State<HomeShell> {
                       );
                       _success('تم حفظ إعدادات القنوات!');
                     } catch (e) {
-                      _snack(
-                        e.toString().replaceFirst('Exception: ', ''),
-                        error: true,
-                      );
+                      _handleWriteError(e);
                     }
                   },
                 ),

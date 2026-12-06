@@ -1,14 +1,24 @@
-// 3AM3 — Firestore content services tests (v3.1, bot-independence).
+// 3AM3 — Firestore content services tests (v3.1, bot-independence;
+// v4 backend writes).
 //
 // FakeFirebaseFirestore + MockFirebaseAuth (same doubles as the
 // Stage 2b data-service tests). Roles are established by seeding
 // the `users` documents — the services read the role from the
 // caller's users doc (cached email profile first, doc fallback).
+//
+// Ecosystem v4: reads still come from the Firestore projection
+// (seeded directly here), but every WRITE goes through the central
+// backend — tests assert the exact `/api/v1` request (path, method,
+// JSON body, Firebase ID-token header) and that the fake Firestore
+// projection is left untouched by the write (no direct write is
+// ever attempted).
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kism_app/services/firestore_content_service.dart';
+
+import 'backend_test_helpers.dart';
 
 Map<String, dynamic> _profile({
   required String uid,
@@ -35,6 +45,7 @@ Map<String, dynamic> _profile({
 
 void main() {
   late FakeFirebaseFirestore firestore;
+  late BackendStub backend;
 
   Future<MockFirebaseAuth> signedInAuth(MockUser user) async {
     final auth = MockFirebaseAuth(mockUser: user);
@@ -66,19 +77,37 @@ void main() {
         );
   }
 
-  GradesService gradesFor(MockFirebaseAuth auth) =>
-      GradesService(firestore: firestore, auth: auth);
+  GradesService gradesFor(MockFirebaseAuth auth) => GradesService(
+        firestore: firestore,
+        auth: auth,
+        backend: backend.api(),
+      );
   AnnouncementsService announcementsFor(MockFirebaseAuth auth) =>
-      AnnouncementsService(firestore: firestore, auth: auth);
-  TeachersService teachersFor(MockFirebaseAuth auth) =>
-      TeachersService(firestore: firestore, auth: auth);
-  AdminStatsService statsFor(MockFirebaseAuth auth) =>
-      AdminStatsService(firestore: firestore, auth: auth);
+      AnnouncementsService(
+        firestore: firestore,
+        auth: auth,
+        backend: backend.api(),
+      );
+  TeachersService teachersFor(MockFirebaseAuth auth) => TeachersService(
+        firestore: firestore,
+        auth: auth,
+        backend: backend.api(),
+      );
+  AdminStatsService statsFor(MockFirebaseAuth auth) => AdminStatsService(
+        firestore: firestore,
+        auth: auth,
+        backend: backend.api(),
+      );
   ChannelsConfigService channelsFor(MockFirebaseAuth auth) =>
-      ChannelsConfigService(firestore: firestore, auth: auth);
+      ChannelsConfigService(
+        firestore: firestore,
+        auth: auth,
+        backend: backend.api(),
+      );
 
   setUp(() async {
     firestore = FakeFirebaseFirestore();
+    backend = BackendStub();
     await seedUser(
       uid: 'uid-admin',
       email: 'admin@test.com',
@@ -114,7 +143,8 @@ void main() {
   });
 
   group('grades', () {
-    test('teacher adds a grade; scoping is per role', () async {
+    test('teacher adds a grade via the backend; no Firestore write',
+        () async {
       final teacherAuth = await signedInAuth(
         MockUser(uid: 'uid-teacher', email: 't@test.com'),
       );
@@ -129,19 +159,43 @@ void main() {
         correctionBotFileId: 42,
         correctionFileName: 'correction.pdf',
       );
-      expect(gradeId, isNotEmpty);
-      final doc =
-          await firestore.collection('grades').doc(gradeId).get();
-      final data = doc.data()!;
-      expect(data['studentUid'], 'uid-student');
-      expect(data['studentName'], 'التلميذ أمين');
-      expect(data['subject'], 'الرياضيات');
-      expect(data['examTitle'], 'فرض 1');
-      expect(data['score'], 15.5);
-      expect(data['teacherUid'], 'uid-teacher');
-      expect(data['teacherName'], 'الأستاذ محمد');
-      expect(data['correctionBotFileId'], 42);
-      expect(data['correctionFileName'], 'correction.pdf');
+      expect(gradeId, 'backend-id');
+      expect(backend.calls, ['POST /api/v1/grades']);
+      final body = backend.bodies.single;
+      // Gap-1 fix: the canonical GradeCreate body.
+      expect(body['studentUid'], 'uid-student');
+      expect(body['subject'], 'الرياضيات');
+      expect(body['exam_title'], 'فرض 1');
+      expect(body['score'], 15.5);
+      expect(body['max_score'], 20);
+      expect(body['correction_file_id'], '42');
+      expect(body['correction_title'], 'correction.pdf');
+      expect(body.containsKey('studentName'), isFalse);
+      expect(body.containsKey('stream'), isFalse);
+      expect(body.containsKey('examTitle'), isFalse);
+      expect(body.containsKey('correctionBotFileId'), isFalse);
+      expect(body.containsKey('correctionFileName'), isFalse);
+      expect(
+        backend.requests.single.headers['Authorization'],
+        'Bearer firebase-id-token-test',
+      );
+      // No direct Firestore write was attempted.
+      expect((await firestore.collection('grades').get()).docs, isEmpty);
+    });
+
+    test('read scoping is per role (projection, seeded directly)',
+        () async {
+      await firestore.collection('grades').add({
+        'studentUid': 'uid-student',
+        'studentName': 'التلميذ أمين',
+        'subject': 'الرياضيات',
+        'stream': '3AM3',
+        'examTitle': 'فرض 1',
+        'score': 15.5,
+        'teacherUid': 'uid-teacher',
+        'teacherName': 'الأستاذ محمد',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
 
       // The owning student sees it.
       final studentAuth = await signedInAuth(
@@ -151,7 +205,7 @@ void main() {
         gradesFor(studentAuth).watchGradesForCurrentUser(),
         emits(
           predicate<List<Map<String, dynamic>>>(
-            (list) => list.length == 1 && list.first['id'] == gradeId,
+            (list) => list.length == 1,
           ),
         ),
       );
@@ -166,11 +220,14 @@ void main() {
       );
 
       // The posting teacher sees it.
+      final teacherAuth = await signedInAuth(
+        MockUser(uid: 'uid-teacher', email: 't@test.com'),
+      );
       await expectLater(
-        teacherGrades.watchGradesForCurrentUser(),
+        gradesFor(teacherAuth).watchGradesForCurrentUser(),
         emits(
           predicate<List<Map<String, dynamic>>>(
-            (list) => list.length == 1 && list.first['id'] == gradeId,
+            (list) => list.length == 1,
           ),
         ),
       );
@@ -192,7 +249,7 @@ void main() {
         gradesFor(adminAuth).watchGradesForCurrentUser(),
         emits(
           predicate<List<Map<String, dynamic>>>(
-            (list) => list.length == 1 && list.first['id'] == gradeId,
+            (list) => list.length == 1,
           ),
         ),
       );
@@ -228,26 +285,46 @@ void main() {
         ),
         throwsA(isA<Exception>()),
       );
-      final snap = await firestore.collection('grades').get();
-      expect(snap.docs, isEmpty);
+      // Local validation fails before any HTTP call or Firestore write.
+      expect(backend.requests, isEmpty);
+      expect((await firestore.collection('grades').get()).docs, isEmpty);
+    });
+
+    test('a backend failure surfaces an error and writes nothing',
+        () async {
+      backend.handler =
+          (request) => BackendStub.error(request, status: 500);
+      final teacherAuth = await signedInAuth(
+        MockUser(uid: 'uid-teacher', email: 't@test.com'),
+      );
+      await expectLater(
+        gradesFor(teacherAuth).addGrade(
+          studentUid: 'uid-student',
+          studentName: 'التلميذ أمين',
+          subject: 'الرياضيات',
+          stream: '3AM3',
+          examTitle: 'فرض 1',
+          score: 14,
+        ),
+        throwsA(isA<Exception>()),
+      );
+      expect((await firestore.collection('grades').get()).docs, isEmpty);
     });
 
     test('deleteGrade: owning teacher and admin can, others cannot',
         () async {
-      final teacherAuth = await signedInAuth(
-        MockUser(uid: 'uid-teacher', email: 't@test.com'),
-      );
-      final teacherGrades = gradesFor(teacherAuth);
-      final gradeId = await teacherGrades.addGrade(
-        studentUid: 'uid-student',
-        studentName: 'التلميذ أمين',
-        subject: 'الرياضيات',
-        stream: '3AM3',
-        examTitle: 'فرض 1',
-        score: 14,
-      );
+      // Seeded projection doc (the ownership pre-check reads it).
+      final seeded = await firestore.collection('grades').add({
+        'studentUid': 'uid-student',
+        'subject': 'الرياضيات',
+        'examTitle': 'فرض 1',
+        'score': 14,
+        'teacherUid': 'uid-teacher',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      final gradeId = seeded.id;
 
-      // Another teacher cannot delete it.
+      // Another teacher cannot delete it (local pre-check, no HTTP).
       final teacher2Auth = await signedInAuth(
         MockUser(uid: 'uid-teacher2', email: 't2@test.com'),
       );
@@ -255,40 +332,37 @@ void main() {
         gradesFor(teacher2Auth).deleteGrade(gradeId),
         throwsA(isA<Exception>()),
       );
+      expect(backend.requests, isEmpty);
       expect(
         (await firestore.collection('grades').doc(gradeId).get()).exists,
         isTrue,
       );
 
-      // The admin can delete it.
+      // The admin can delete it: DELETE hits the backend, and the
+      // projection doc is left untouched (the backend owns it).
       final adminAuth = await signedInAuth(
         MockUser(uid: 'uid-admin', email: 'admin@test.com'),
       );
       await gradesFor(adminAuth).deleteGrade(gradeId);
+      expect(backend.calls, ['DELETE /api/v1/grades/$gradeId']);
       expect(
         (await firestore.collection('grades').doc(gradeId).get()).exists,
-        isFalse,
+        isTrue,
       );
 
       // The owning teacher can delete their own grade.
-      final gradeId2 = await teacherGrades.addGrade(
-        studentUid: 'uid-student',
-        studentName: 'التلميذ أمين',
-        subject: 'الرياضيات',
-        stream: '3AM3',
-        examTitle: 'فرض 2',
-        score: 16,
+      backend.requests.clear();
+      final teacherAuth = await signedInAuth(
+        MockUser(uid: 'uid-teacher', email: 't@test.com'),
       );
-      await teacherGrades.deleteGrade(gradeId2);
-      expect(
-        (await firestore.collection('grades').doc(gradeId2).get()).exists,
-        isFalse,
-      );
+      await gradesFor(teacherAuth).deleteGrade(gradeId);
+      expect(backend.calls, ['DELETE /api/v1/grades/$gradeId']);
     });
   });
 
   group('announcements', () {
-    test('teacher posts; everyone reads; author/admin delete', () async {
+    test('teacher posts via the backend; everyone reads the projection',
+        () async {
       final teacherAuth = await signedInAuth(
         MockUser(uid: 'uid-teacher', email: 't@test.com'),
       );
@@ -298,17 +372,26 @@ void main() {
         body: 'راجعوا الدروس من 1 إلى 5.',
         target: 'all',
       );
-      expect(annId, isNotEmpty);
-      final doc = await firestore
-          .collection('announcements')
-          .doc(annId)
-          .get();
-      expect(doc.data()?['authorUid'], 'uid-teacher');
-      expect(doc.data()?['authorName'], 'الأستاذ محمد');
-      expect(doc.data()?['target'], 'all');
-      expect(doc.data()?['stream'], isNull);
+      expect(annId, 'backend-id');
+      expect(backend.calls, ['POST /api/v1/announcements']);
+      expect(backend.bodies.single['title'], 'امتحان يوم الأحد');
+      expect(backend.bodies.single['target'], 'all');
+      expect(backend.bodies.single['stream'], isNull);
+      expect(
+        (await firestore.collection('announcements').get()).docs,
+        isEmpty,
+      );
 
-      // A student reads it.
+      // A student reads the projection (seeded directly).
+      await firestore.collection('announcements').add({
+        'title': 'امتحان يوم الأحد',
+        'body': 'راجعوا الدروس من 1 إلى 5.',
+        'authorUid': 'uid-teacher',
+        'authorName': 'الأستاذ محمد',
+        'target': 'all',
+        'stream': null,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
       final studentAuth = await signedInAuth(
         MockUser(uid: 'uid-student', email: 's@test.com'),
       );
@@ -323,7 +406,8 @@ void main() {
         ),
       );
 
-      // A student cannot post or delete.
+      // A student cannot post or delete (local checks, no HTTP).
+      backend.requests.clear();
       final studentAnn = announcementsFor(studentAuth);
       await expectLater(
         studentAnn.postAnnouncement(
@@ -334,45 +418,40 @@ void main() {
         throwsA(isA<Exception>()),
       );
       await expectLater(
-        studentAnn.deleteAnnouncement(annId),
+        studentAnn.deleteAnnouncement('any-id'),
         throwsA(isA<Exception>()),
       );
-      expect(
-        (await firestore.collection('announcements').doc(annId).get())
-            .exists,
-        isTrue,
-      );
+      expect(backend.requests, isEmpty);
 
-      // The author deletes it.
-      await teacherAnn.deleteAnnouncement(annId);
+      // The author deletes it via the backend.
+      final seeded = await firestore
+          .collection('announcements')
+          .where('title', isEqualTo: 'امتحان يوم الأحد')
+          .limit(1)
+          .get();
+      final seededId = seeded.docs.first.id;
+      await teacherAnn.deleteAnnouncement(seededId);
       expect(
-        (await firestore.collection('announcements').doc(annId).get())
-            .exists,
-        isFalse,
+        backend.calls,
+        ['DELETE /api/v1/announcements/$seededId'],
       );
 
       // An admin can delete someone else's announcement.
-      final annId2 = await teacherAnn.postAnnouncement(
-        title: 'إعلان ثانٍ',
-        body: 'نص الإعلان.',
-        target: '3AM3',
-        stream: '3AM3',
-      );
+      backend.requests.clear();
       final adminAuth = await signedInAuth(
         MockUser(uid: 'uid-admin', email: 'admin@test.com'),
       );
-      await announcementsFor(adminAuth).deleteAnnouncement(annId2);
+      await announcementsFor(adminAuth).deleteAnnouncement(seededId);
       expect(
-        (await firestore.collection('announcements').doc(annId2).get())
-            .exists,
-        isFalse,
+        backend.calls,
+        ['DELETE /api/v1/announcements/$seededId'],
       );
     });
   });
 
   group('teachers', () {
-    test('admin adds / lists / removes; non-admin cannot write',
-        () async {
+    test('admin adds / lists / removes via the backend; '
+        'non-admin cannot write', () async {
       final adminAuth = await signedInAuth(
         MockUser(uid: 'uid-admin', email: 'admin@test.com'),
       );
@@ -383,17 +462,28 @@ void main() {
         stream: '3AM3',
         telegramId: 777,
       );
-      expect(teacherId, isNotEmpty);
-      final doc = await firestore
-          .collection('teachers')
-          .doc(teacherId)
-          .get();
-      expect(doc.data()?['name'], 'الأستاذ محمد');
-      expect(doc.data()?['subject'], 'الرياضيات');
-      expect(doc.data()?['telegramId'], 777);
-      expect(doc.data()?['firebaseUid'], isNull);
+      expect(teacherId, 'backend-id');
+      // Gap-1 fix: addTeacher goes through /teachers/sync — plain
+      // POST /teachers needs a backend user_id the admin never has.
+      expect(backend.calls, ['POST /api/v1/teachers/sync']);
+      expect(backend.bodies.single['name'], 'الأستاذ محمد');
+      expect(backend.bodies.single['subject'], 'الرياضيات');
+      expect(backend.bodies.single['telegramId'], 777);
+      expect(backend.bodies.single.containsKey('firebaseUid'), isFalse);
+      expect(
+        (await firestore.collection('teachers').get()).docs,
+        isEmpty,
+      );
 
-      // A student sees the directory.
+      // A student sees the directory (projection, seeded directly).
+      await firestore.collection('teachers').add({
+        'name': 'الأستاذ محمد',
+        'subject': 'الرياضيات',
+        'stream': '3AM3',
+        'firebaseUid': null,
+        'telegramId': 777,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
       final studentAuth = await signedInAuth(
         MockUser(uid: 'uid-student', email: 's@test.com'),
       );
@@ -408,7 +498,8 @@ void main() {
         ),
       );
 
-      // A student cannot add or remove.
+      // A student cannot add or remove (local checks, no HTTP).
+      backend.requests.clear();
       final studentTeachers = teachersFor(studentAuth);
       await expectLater(
         studentTeachers.addTeacher(name: 'x', subject: 'y'),
@@ -418,19 +509,11 @@ void main() {
         studentTeachers.removeTeacher(teacherId),
         throwsA(isA<Exception>()),
       );
-      expect(
-        (await firestore.collection('teachers').doc(teacherId).get())
-            .exists,
-        isTrue,
-      );
+      expect(backend.requests, isEmpty);
 
-      // The admin removes it.
+      // The admin removes it via the backend.
       await adminTeachers.removeTeacher(teacherId);
-      expect(
-        (await firestore.collection('teachers').doc(teacherId).get())
-            .exists,
-        isFalse,
-      );
+      expect(backend.calls, ['DELETE /api/v1/teachers/$teacherId']);
     });
   });
 
@@ -454,22 +537,18 @@ void main() {
         'subject': 'الفيزياء',
         'createdAt': FieldValue.serverTimestamp(),
       });
-      final teacherAuth = await signedInAuth(
-        MockUser(uid: 'uid-teacher', email: 't@test.com'),
-      );
-      await gradesFor(teacherAuth).addGrade(
-        studentUid: 'uid-student',
-        studentName: 'التلميذ أمين',
-        subject: 'الرياضيات',
-        stream: '3AM3',
-        examTitle: 'فرض 1',
-        score: 15,
-      );
-      await announcementsFor(teacherAuth).postAnnouncement(
-        title: 'إعلان',
-        body: 'نص.',
-        target: 'all',
-      );
+      // Seed the projection directly (writes go through the backend).
+      await firestore.collection('grades').add({
+        'studentUid': 'uid-student',
+        'teacherUid': 'uid-teacher',
+        'score': 15,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await firestore.collection('announcements').add({
+        'title': 'إعلان',
+        'authorUid': 'uid-teacher',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
 
       final adminAuth = await signedInAuth(
         MockUser(uid: 'uid-admin', email: 'admin@test.com'),
@@ -497,7 +576,7 @@ void main() {
   });
 
   group('channels config', () {
-    test('admin saves; everyone reads; non-admin cannot save',
+    test('admin saves via the backend; everyone reads the projection',
         () async {
       final adminAuth = await signedInAuth(
         MockUser(uid: 'uid-admin', email: 'admin@test.com'),
@@ -509,15 +588,27 @@ void main() {
         teachersTitle: 'قناة الأساتذة',
         teachersInvite: 'https://t.me/teachers_only',
       );
-      final doc = await firestore
-          .collection('config')
-          .doc('channels')
-          .get();
-      expect(doc.data()?['publicTitle'], 'القناة العامة للقسم');
-      expect(doc.data()?['publicInvite'], 'https://t.me/public_class');
-      expect(doc.data()?['teachersTitle'], 'قناة الأساتذة');
-      expect(doc.data()?['teachersInvite'], 'https://t.me/teachers_only');
+      expect(backend.calls, ['POST /api/v1/config/channels']);
+      expect(
+        backend.bodies.single['publicTitle'],
+        'القناة العامة للقسم',
+      );
+      expect(
+        backend.bodies.single['publicInvite'],
+        'https://t.me/public_class',
+      );
+      expect(
+        (await firestore.collection('config').doc('channels').get())
+            .exists,
+        isFalse,
+      );
 
+      await firestore.collection('config').doc('channels').set({
+        'publicTitle': 'القناة العامة للقسم',
+        'publicInvite': 'https://t.me/public_class',
+        'teachersTitle': 'قناة الأساتذة',
+        'teachersInvite': 'https://t.me/teachers_only',
+      });
       final studentAuth = await signedInAuth(
         MockUser(uid: 'uid-student', email: 's@test.com'),
       );
@@ -529,6 +620,7 @@ void main() {
           ),
         ),
       );
+      backend.requests.clear();
       await expectLater(
         channelsFor(studentAuth).saveChannels(
           publicTitle: 'x',
@@ -538,6 +630,7 @@ void main() {
         ),
         throwsA(isA<Exception>()),
       );
+      expect(backend.requests, isEmpty);
     });
 
     test('watchChannels emits an empty map before any save', () async {
@@ -551,8 +644,8 @@ void main() {
     });
   });
 
-  group('teachers syncSelfTeacher (v3.1)', () {
-    test('creates a directory entry linked to the teacher uid', () async {
+  group('teachers syncSelfTeacher (v3.1, v4 backend)', () {
+    test('sync posts to the backend with the teacher data', () async {
       final teacherAuth = await signedInAuth(
         MockUser(uid: 'uid-teacher', email: 't@test.com'),
       );
@@ -561,15 +654,15 @@ void main() {
         subject: 'الرياضيات',
         stream: '3AM3',
       );
-      final snap =
-          await firestore.collection('teachers').get();
-      expect(snap.docs, hasLength(1));
-      expect(snap.docs.first.data()['firebaseUid'], 'uid-teacher');
-      expect(snap.docs.first.data()['name'], 'الأستاذ محمد');
+      expect(backend.calls, ['POST /api/v1/teachers/sync']);
+      expect(backend.bodies.single['name'], 'الأستاذ محمد');
+      expect(backend.bodies.single['subject'], 'الرياضيات');
+      expect(backend.bodies.single['stream'], '3AM3');
+      // The server does the upsert — no Firestore write here.
+      expect((await firestore.collection('teachers').get()).docs, isEmpty);
     });
 
-    test('second sync updates the same entry instead of duplicating',
-        () async {
+    test('second sync posts again (server dedupes by uid)', () async {
       final teacherAuth = await signedInAuth(
         MockUser(uid: 'uid-teacher', email: 't@test.com'),
       );
@@ -582,21 +675,15 @@ void main() {
         name: 'الأستاذ محمد',
         subject: 'الفيزياء',
       );
-      final snap =
-          await firestore.collection('teachers').get();
-      expect(snap.docs, hasLength(1));
-      expect(snap.docs.first.data()['subject'], 'الفيزياء');
+      expect(backend.calls, [
+        'POST /api/v1/teachers/sync',
+        'POST /api/v1/teachers/sync',
+      ]);
+      expect(backend.bodies[1]['subject'], 'الفيزياء');
     });
 
-    test('links an admin-added entry by telegram id', () async {
-      await firestore.collection('teachers').add({
-        'name': 'الأستاذ محمد',
-        'subject': 'الرياضيات',
-        'stream': '3AM3',
-        'firebaseUid': null,
-        'telegramId': 777,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
+    test('sync carries the telegram id for server-side linking',
+        () async {
       final teacherAuth = await signedInAuth(
         MockUser(uid: 'uid-teacher', email: 't@test.com'),
       );
@@ -605,10 +692,7 @@ void main() {
         subject: 'الرياضيات',
         telegramId: 777,
       );
-      final snap =
-          await firestore.collection('teachers').get();
-      expect(snap.docs, hasLength(1));
-      expect(snap.docs.first.data()['firebaseUid'], 'uid-teacher');
+      expect(backend.bodies.single['telegramId'], 777);
     });
 
     test('a student cannot sync a teacher entry', () async {
@@ -622,6 +706,7 @@ void main() {
         ),
         throwsA(isA<Exception>()),
       );
+      expect(backend.requests, isEmpty);
     });
   });
 }

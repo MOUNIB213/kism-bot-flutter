@@ -16,6 +16,8 @@ import 'package:kism_app/services/file_notifications_service.dart';
 import 'package:kism_app/services/firestore_data_service.dart';
 import 'package:kism_app/theme/app_theme.dart';
 
+import 'backend_test_helpers.dart';
+
 // A 1x1 transparent PNG.
 const _pngBytes = [
   0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
@@ -222,14 +224,16 @@ void main() {
     });
   });
 
-  group('FileViewerScreen notify admin (v3.1)', () {
+  group('FileViewerScreen notify admin (v3.1, v4 backend)', () {
     late FakeFirebaseFirestore firestore;
     late FileNotificationsService notifications;
+    late BackendStub backend;
 
     Future<FileViewerScreen> viewerWithService({
       Map<String, dynamic>? file,
     }) async {
       firestore = FakeFirebaseFirestore();
+      backend = BackendStub();
       final auth = MockFirebaseAuth(
         mockUser: MockUser(uid: 'uid-me', email: 'me@test.com'),
       );
@@ -240,9 +244,16 @@ void main() {
       await firestore.collection('users').doc('uid-me').set({
         'realName': 'أمين بن علي',
       });
+      // The admin the notification is addressed to (doc id = the
+      // admin's backend user id in v4).
+      await firestore.collection('users').doc('42').set({
+        'realName': 'الأدمن',
+        'role': 'admin',
+      });
       notifications = FileNotificationsService(
         firestore: firestore,
         auth: auth,
+        api: backend.api(),
       );
       return FileViewerScreen(
         file: file ??
@@ -287,16 +298,19 @@ void main() {
       await tester.tap(find.text('إرسال'));
       await tester.pumpAndSettle();
       expect(find.text('تم إرسال الإبلاغ إلى الأدمن.'), findsOneWidget);
-      final snap =
-          await firestore.collection('fileNotifications').get();
-      expect(snap.docs, hasLength(1));
-      final doc = snap.docs.first.data();
-      expect(doc['fileId'], '7');
-      expect(doc['fileTitle'], 'ملف مضغوط');
-      expect(doc['type'], 'request');
-      expect(doc['message'], 'أريد هذا الملف من فضلك.');
-      expect(doc['fromName'], 'أمين بن علي');
-      expect(doc['read'], isFalse);
+      // v4: the notification goes to the backend, not Firestore.
+      expect(backend.calls, ['POST /api/v1/notifications']);
+      final body = backend.bodies.single;
+      // Gap-1 fix: the canonical NotificationCreate body.
+      expect(body['user_id'], 42);
+      expect(body['title'], 'ملف مضغوط');
+      expect(body['kind'], 'request');
+      expect(body['body'], 'أريد هذا الملف من فضلك.');
+      expect(body['payload'], {'fileId': '7', 'fromUid': 'uid-me'});
+      expect(
+        (await firestore.collection('fileNotifications').get()).docs,
+        isEmpty,
+      );
     });
 
     testWidgets('notify sheet refuses an empty message',
@@ -309,9 +323,7 @@ void main() {
       await tester.tap(find.text('إرسال'));
       await tester.pump();
       expect(find.text('اكتب رسالتك أولاً.'), findsOneWidget);
-      final snap =
-          await firestore.collection('fileNotifications').get();
-      expect(snap.docs, isEmpty);
+      expect(backend.requests, isEmpty);
     });
 
     testWidgets('download without a botFileId shows the '

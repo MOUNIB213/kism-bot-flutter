@@ -4,7 +4,7 @@
 // user, email/Google or Telegram), role pill, stream + subject
 // (editable for every user with a Firestore profile), email or
 // Telegram ID in mono, theme toggle (light/dark), logout (also
-// calls Firebase signOut), and the app version 3.1.0.
+// calls Firebase signOut), and the app version 4.0.0.
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -52,7 +52,7 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   late final FirebaseAuthService _firebase =
-      widget.firebase ?? FirebaseAuthService();
+      widget.firebase ?? FirebaseAuthService(api: widget.api);
   late final TextEditingController _nameCtrl;
   late final TextEditingController _streamCtrl;
   late final TextEditingController _subjectCtrl;
@@ -510,7 +510,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           color: scheme.primary),
                       title: const Text('إصدار التطبيق'),
                       trailing: Text(
-                        '3.1.0',
+                        '4.0.0',
                         style: AppTheme.monoMetric(scheme.onSurfaceVariant),
                         textDirection: TextDirection.ltr,
                       ),

@@ -1,4 +1,107 @@
+# Render Blueprint — 3AM3 / KISM ecosystem v4
+#
+# Services (see SYSTEM_ARCHITECTURE.md for the full picture):
+#   kism-backend   — FastAPI backend (backend/), the system of record.
+#                     Owns PostgreSQL via SQLAlchemy + Alembic; writes go
+#                     through it only. Exposes /api/health.
+#   kism-sync      — outbox sync worker (backend/ worker entrypoint).
+#                     Reads the transactional outbox in Postgres and mirrors
+#                     approved rows into Firestore (the read-model the
+#                     Flutter app subscribes to). No HTTP port.
+#   kism-bot       — the existing Telegram bot (python3 kism.bot, unchanged
+#                     entrypoint). In v4 it is a *client* of the backend:
+#                     it calls BACKEND_URL instead of owning the database.
+#                     Kept working with the same start command as v3.1.
+#   kism-postgres  — Render managed PostgreSQL, the backend's database.
+#
+# FREE-TIER HONESTY (read before relying on this for production):
+#   * Render free web services have NO persistent disk. Anything written
+#     to the local filesystem (SQLite kism_local.db, uploaded files, logs)
+#     is LOST on every restart / redeploy. That is why v4 moves state into
+#     Postgres + Firestore + the Telegram storage channel. Do not point
+#     DB_PATH at a local file on Render and expect it to survive.
+#   * Render's free PostgreSQL is a trial-grade instance: limited storage
+#     and a limited lifetime (it expires — Render deletes free databases
+#     after their trial window; check the dashboard for the exact expiry
+#     of your instance). It is fine for staging / a demo, NOT for
+#     production data you cannot afford to lose. For production, use a
+#     paid Postgres plan with backups, and set up the backup/restore
+#     routine in DEPLOYMENT_GUIDE.md.
+#   * Free web services sleep / spin down on inactivity; the first request
+#     after idle can take ~30-60s. The Flutter app and the bot should
+#     tolerate a slow first /api/health response.
+#   * All env vars below are `sync: false` (no real values in this file).
+#     Set every value in the Render dashboard (or `render env`), never here.
+#
+# Deploy with: `render blueprint launch` (or connect the repo in the
+# Render dashboard and let it pick up this file). After the first deploy,
+# run migrations (see DEPLOYMENT_GUIDE.md: `alembic upgrade head`) and
+# then set the secrets listed there.
+
 services:
+  # --- FastAPI backend: the system of record ---------------------------
+  - type: web
+    name: kism-backend
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: kism-postgres
+          property: connectionString
+      - key: PYTHON_VERSION
+        value: "3.12"
+      - key: BACKEND_ENV
+        value: production
+      # Firebase Admin (service-account JSON, whole file as one string).
+      # Set in the dashboard; never commit it. Required for the backend
+      # to verify Firebase ID tokens.
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      # Telegram bot token, needed by the backend only if it sends
+      # Telegram messages directly (notifications). Otherwise the bot
+      # service owns BOT_TOKEN and the backend does not need it.
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      # CORS: comma-separated allowed origins for the Flutter app / web.
+      # Default in code should be restrictive; set explicitly in prod.
+      - key: CORS_ORIGINS
+        sync: false
+      # Server-to-server token the Telegram bot sends as
+      # `Authorization: Bearer <token>` on its mirror writes. Must be
+      # the SAME long random value on kism-backend and kism-bot; never
+      # ship it in the app. Empty/unset = service auth disabled.
+      - key: BACKEND_SERVICE_TOKEN
+        sync: false
+
+  # --- Outbox sync worker: Postgres -> Firestore read-model -------------
+  - type: worker
+    name: kism-sync
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m worker
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: kism-postgres
+          property: connectionString
+      - key: PYTHON_VERSION
+        value: "3.12"
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      # Poll interval (seconds) between outbox sweeps; tune if needed.
+      - key: SYNC_POLL_SECONDS
+        value: "10"
+
+  # --- Telegram bot (v3.1 entrypoint kept; now a backend client) -------
   - type: web
     name: kism-bot
     runtime: python
@@ -12,4 +115,29 @@ services:
       - key: ADMIN_IDS
         sync: false
       - key: PYTHON_VERSION
-        value: 3.11.9
+        value: "3.12"
+      # v4: the bot talks to the backend instead of owning SQLite.
+      # Set to the kism-backend service URL, e.g.
+      # https://kism-backend.onrender.com (no trailing slash).
+      - key: BACKEND_URL
+        sync: false
+      # Server-to-server token, sent as `Authorization: Bearer <token>`
+      # on the bot's mirror writes. Must be the SAME long random value
+      # as BACKEND_SERVICE_TOKEN on kism-backend.
+      - key: BACKEND_SERVICE_TOKEN
+        sync: false
+      # Kept for the v3.1 degraded path: if BACKEND_URL is unreachable
+      # the bot may fall back to local SQLite. On Render free tier that
+      # fallback data is LOST on restart (no persistent disk) — treat
+      # degraded mode as read-only/notify-only, never as durable storage.
+      - key: DB_PATH
+        value: kism_local.db
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+
+databases:
+  - name: kism-postgres
+    plan: free
+    # WARNING: free Postgres is trial-grade (limited storage, expires).
+    # See the header comment and DEPLOYMENT_GUIDE.md before trusting it
+    # with production data. Upgrade to a paid plan for real use.
